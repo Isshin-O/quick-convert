@@ -1,0 +1,1255 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>订阅转换</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%231f2328'/><path d='M9 12h13l-4-4M23 20H10l4 4' fill='none' stroke='%23fff' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/></svg>">
+<style>
+  /* 配线架：冷灰机箱上挂三块面板，左侧一条线缆串起 ① 订阅 → ② 分流 → ③ 生成。只有一种信号色，指示灯只表示真实状态 */
+  :root { color-scheme: light; --chassis: #dde2e6; --plate: #f4f6f7; --fg: #1e2329; --muted: #5c6670; --line: #c3cad1; --cable: #b6bdc4; --soft: #eaeef1;
+    --green: #18794e; --led: #2bc46a; --blue: #0969da;
+    --dial: Bahnschrift, "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+    --mono: "Cascadia Mono", Consolas, ui-monospace, "Microsoft YaHei UI", monospace;
+    --gutter: 48px; --pad: 24px; --port: 22px; }
+  body { font: 15px/1.6 "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif; max-width: calc(820px + var(--gutter)); margin: 0 auto; padding: 40px 16px 72px; color: var(--fg); background: var(--chassis); }
+  h1 { margin: 0 0 6px; font: 700 28px/1.25 var(--dial); }
+  h1 + p { max-width: 46em; margin: 0 0 20px; color: var(--muted); }
+  main { padding-left: var(--gutter); }
+  /* 面板：细边 + 顶部 1px 高光像金属倒角，不用漂浮阴影；面板上的输入框是纯白的「屏幕」。圆角外松内紧：面板 6px，里面的控件 4px */
+  .card { position: relative; margin-top: 16px; padding: 20px var(--pad) 24px; border: 1px solid var(--line); border-radius: 6px; background: var(--plate); box-shadow: inset 0 1px 0 #fff, 0 1px 0 rgba(30, 35, 41, .06); }
+  .title { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0 0 12px; font-size: 17px; font-weight: 600; }
+  .title small { font-size: 13px; font-weight: 400; }
+  /* 端口：挂在左侧线缆上，编号用 Bahnschrift；面板就绪（JS 设 data-ready）时亮绿灯 */
+  /* 对齐标题第一行的中线（17px × 1.6 行高的一半；伪元素自己是 11px，不能写 em）：标题在窄屏折行时端口也不下移，和线缆起点（34px）对得上 */
+  .title::before { content: attr(data-step); position: absolute; left: calc(-1px - var(--pad) - var(--gutter) / 2 - var(--port) / 2); top: calc(17px * 1.6 / 2); translate: 0 -50%; z-index: 1;
+    display: grid; place-items: center; box-sizing: border-box; width: var(--port); height: var(--port); border: 3px solid var(--cable); border-radius: 50%; background: var(--plate);
+    font: 600 11px/1 var(--dial); color: var(--muted); transition: background-color .3s, border-color .3s, color .3s, box-shadow .3s; }
+  .card[data-ready] .title::before { border-color: var(--green); background: var(--green); color: #fff; box-shadow: 0 0 0 4px rgba(43, 196, 106, .18), 0 0 12px rgba(43, 196, 106, .5); }
+  /* 线缆：从本面板端口通到下一块面板端口；有订阅时（data-flow）信号自上而下流过去，末端藏在下一个端口底下 */
+  .card:not(:last-child)::after { content: ''; position: absolute; left: calc(-1px - var(--gutter) / 2 - 2px); top: 34px; bottom: -51px; width: 4px; border-radius: 2px;
+    background: linear-gradient(var(--green) 0 0) top / 100% 0% no-repeat, var(--cable); transition: background-size .45s ease; }
+  .card[data-flow]::after { background-size: 100% 100%; }
+  #split[data-flow]::after { transition-delay: .35s; }
+  .count { margin-left: auto; font: 600 14px/1 var(--dial); color: var(--green); }
+  /* 窄屏：线缆栏收窄；标题里的说明换到第二行，条数留在第一行右侧 */
+  @media (max-width: 560px) { :root { --gutter: 30px; --pad: 16px; --port: 18px; } body { padding-top: 28px; } h1 { font-size: 24px; } .title small { order: 1; flex-basis: 100%; } }
+  .head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; }
+  .head .title { margin: 0; }
+  #split > summary { list-style: none; cursor: pointer; }
+  #split > summary::-webkit-details-marker { display: none; }
+  #split > summary::after { content: '展开'; margin-left: auto; font-size: 14px; font-weight: 400; color: var(--blue); }
+  #split[open] > summary::after { content: '收起'; }
+  #split:not([open]) > summary { margin: 0; }
+  /* 表单 */
+  label { display: block; margin: 16px 0 6px; font-weight: 600; }
+  label.inline { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; margin: 14px 20px 0 0; font-weight: 400; }
+  label:has(> :disabled) { color: var(--muted); cursor: not-allowed; }
+  .hint { display: block; margin-top: 2px; font-size: 13px; font-weight: 400; color: var(--muted); }
+  label > .hint { margin-bottom: 6px; }
+  p.hint { margin: 12px 0 0; }
+  /* 中文文字别让最后一行只剩一两个字（继承到标题说明、勾选项等所有文字）；结果里的数字等宽，几行后端测试结果上下对齐 */
+  body { text-wrap: pretty; }
+  .report, [role=status] { font-variant-numeric: tabular-nums; }
+  textarea, input, select { width: 100%; box-sizing: border-box; padding: 8px 12px; font: inherit; font-weight: 400; color: inherit; border: 1px solid var(--line); border-radius: 4px; background: #fff; transition: border-color .15s, box-shadow .15s; }
+  :is(textarea, input, select):focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px rgba(9, 105, 218, .15); }
+  input[type=checkbox] { width: auto; margin: 0; accent-color: var(--green); }
+  textarea, #link, #config { font: 13px/1.5 var(--mono); }
+  /* 规则和生成的配置一行一条：不自动折行，长规则横向滚动，免得折出来的半截看着像另一条 */
+  #pre, [data-k=rules], #outA { white-space: pre; }
+  code { padding: 1px 5px; border-radius: 3px; background: rgba(175, 184, 193, .25); font: 12px var(--mono); }
+  input[readonly] { background: var(--soft); color: var(--muted); }
+  .combo select { margin-bottom: 6px; }
+  /* 下拉框：支持可自定义 select 的浏览器（Chrome 135+）给弹层加淡入下滑、箭头翻转；其他浏览器照旧原生下拉 */
+  @supports (appearance: base-select) {
+    select, ::picker(select) { appearance: base-select; }
+    select { display: flex; align-items: center; cursor: pointer; }
+    select::picker-icon { color: var(--muted); transition: rotate .2s; }
+    select:open::picker-icon { rotate: 180deg; }
+    /* 最宽不超过视口、长选项换行：窄窗口里弹层才放得下，能按空间自动翻到上方 */
+    ::picker(select) { max-inline-size: calc(100vw - 24px); margin: 4px 0; padding: 4px; border: 1px solid var(--line); border-radius: 6px; background: #fff; box-shadow: 0 8px 24px rgba(31, 35, 40, .12);
+      opacity: 0; translate: 0 -6px; transition: opacity .15s, translate .15s, overlay .15s allow-discrete, display .15s allow-discrete; }
+    select:open::picker(select) { opacity: 1; translate: 0 0; }
+    @starting-style { select:open::picker(select) { opacity: 0; translate: 0 -6px; } }
+    option { padding: 6px 10px; border-radius: 3px; white-space: normal; cursor: pointer; }
+    option:hover, option:focus-visible { background: var(--soft); outline: none; }
+    option:checked { font-weight: 600; }
+    option::checkmark { color: var(--green); }
+  }
+  /* 按钮 */
+  button { padding: 7px 16px; font: inherit; font-family: var(--dial); color: inherit; cursor: pointer; border: 1px solid var(--line); border-radius: 4px; background: #fff; transition: background-color .15s, border-color .15s, color .15s, translate .08s; }
+  button:hover { background: var(--soft); }
+  button:active { translate: 0 1px; }
+  /* 网络请求进行中（JS 的 busy() 设 aria-busy）：变淡、光标转圈，再点不会重复发请求 */
+  button[aria-busy=true] { opacity: .6; cursor: progress; translate: none; }
+  button:focus-visible, summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  .primary { background: var(--green); border-color: var(--green); color: #fff; font-weight: 600; }
+  .primary:hover { background: #136240; }
+  .del { color: #d1242f; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
+  /* 标签页：下划线式；标签的 aria-controls 指向面板，由 JS 切换 hidden */
+  [role=tablist] { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 12px; border-bottom: 1px solid var(--line); }
+  /* 字重固定 500：选中时若变粗，文字变宽会把后面的标签挤动；选中只靠颜色和下划线区分 */
+  [role=tablist] button { margin-bottom: -1px; padding: 6px 14px; border: 0; border-bottom: 2px solid transparent; border-radius: 4px 4px 0 0; background: none; color: var(--muted); font-weight: 500; }
+  [role=tablist] button:hover { background: var(--soft); color: var(--fg); }
+  [role=tablist] button:active { translate: none; }
+  [role=tab][aria-selected=true] { color: var(--fg); border-bottom-color: var(--green); }
+  #tabSync { margin-left: auto; }
+  /* 滚动条位置常驻，展开收起不左右晃；切换标签时 .panes 的高度由 JS 平滑过渡。
+     flow-root 让子元素外边距留在框内，过渡前后量到的高度一致；clip 裁掉过渡中多出的内容，留 6px 给焦点框 */
+  html { scrollbar-gutter: stable; }
+  .panes { display: flow-root; overflow: clip; overflow-clip-margin: 6px; }
+  /* 分流设置平滑展开 / 收起（Chrome 131+ 原生支持，旧浏览器照常瞬间开合） */
+  :root { interpolate-size: allow-keywords; }
+  #split::details-content { height: 0; overflow: clip; overflow-clip-margin: 6px; transition: height .25s ease, content-visibility .25s allow-discrete; }
+  #split[open]::details-content { height: auto; }
+  @media (prefers-reduced-motion: reduce) { #split::details-content, select::picker-icon, ::picker(select), .title::before, .card::after { transition: none; } }
+  /* 方案 A / B：分段切换 */
+  /* 按钮可伸长：一行放得下时不变；窄屏折成两行时各自铺满，不会一长一短挂着 */
+  .seg { margin: 0; padding: 3px; border: 0; border-radius: 6px; background: #e1e6ea; box-shadow: inset 0 1px 2px rgba(30, 35, 41, .08); }
+  .seg button { flex: 1 0 auto; margin: 0; padding: 5px 16px; border: 0; border-radius: 4px; }
+  .seg [aria-selected=true] { background: #fff; box-shadow: 0 1px 3px rgba(31, 35, 40, .12); }
+  /* 结果 */
+  .report { margin-top: 12px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 4px; background: #fff; font: 13px/1.6 var(--mono); word-break: break-all; }
+  .report:empty { display: none; }
+  .report p { margin: 4px 0; }
+  .hit { display: block; margin-top: 4px; word-break: break-all; }
+  small { color: var(--muted); }
+</style>
+
+<header>
+  <h1>订阅转换</h1>
+  <p>把机场订阅转成不泄露 DNS 的配置，全程在本地运行。Clash Party、Clash Meta、OpenClash 用方案 A 的配置文件，HomeProxy 用方案 B 的订阅链接。</p>
+</header>
+
+<main>
+<section class="card">
+  <label for="subs" class="title" data-step="1">订阅链接 <small>多个每行一个，会合并成一个订阅；方案 A、B 共用</small><b id="subCount" class="count"></b></label>
+  <textarea id="subs" rows="4" placeholder="https://…"></textarea>
+</section>
+
+<details id="split" class="card">
+  <summary class="title" data-step="2">分流设置 <small id="splitSum"></small></summary>
+  <p class="hint">方案 A、B 共用，改动自动保存在本浏览器里。</p>
+  <div role="tablist" id="gtabs">
+    <button role="tab" id="tabPre" aria-controls="gp-pre">前置规则</button>
+    <button role="tab" id="tabFake" aria-controls="gp-fake">Fake-IP 过滤</button>
+    <button id="addG" title="添加分流组" aria-label="添加分流组">＋</button>
+    <button role="tab" id="tabSync" aria-controls="gp-sync">同步到方案 B</button>
+  </div>
+  <div id="cards" class="panes">
+    <div role="tabpanel" id="gp-pre">
+      <label for="pre">前置规则 <small class="hint">原样放在所有规则最前，一行一条，# 开头是注释；AND/OR 组合规则写这里</small></label>
+      <textarea id="pre" rows="8"></textarea>
+    </div>
+    <div role="tabpanel" id="gp-fake">
+      <label for="fake">Fake-IP 过滤 <small class="hint">这些域名返回真实 IP（联网检测、NTP、局域网、游戏主机、扫码登录等拿到假 IP 会出问题）。一行一个，# 开头是注释；写法同 mihomo 的 fake-ip-filter：<code>+.a.com</code> = 该域名及子域名，<code>*.a.com</code> 只匹配一级，<code>geosite:分类</code>。方案 A、B 所有设备共用，路由器上 OpenClash 的「自定义 Fake-IP-Filter」可关掉</small></label>
+      <textarea id="fake" rows="12"></textarea>
+    </div>
+    <div role="tabpanel" id="gp-sync">
+      <p class="hint">方案 A 生成时直接读这里的分流；方案 B 读 Gist，改完分流（或方案 A 模板）后在这里同步一次。同步会更新 Gist 里的 4 个文件（nodnsleak.ini、clash-base.yaml 不带分流；-full 两个带分流），规则、规则集、DNS 都从方案 A 模板派生，和方案 A 逐字一致。方案 B 做不到「禁用 UDP」（subconverter 的代理组没有这一项）。</p>
+      <label for="token">GitHub 令牌 <small class="hint"><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">新建</a>时只给 Account permissions → Gists 读写；只存在本浏览器里。到期在<a href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noopener">令牌列表</a>里给 gist-sync-quick-convert 点 Regenerate token</small></label>
+      <input id="token" type="password" autocomplete="off">
+      <div class="row"><button id="syncB" class="primary">同步到 Gist</button><span id="msgB" role="status"></span></div>
+    </div>
+  </div>
+  <div class="row"><button id="loadNodes">加载节点（预览每组匹配哪些节点）</button><button id="resetA">恢复默认分流</button></div>
+  <small id="nodesMsg" class="hit" role="status"></small>
+  <details id="namesBox">
+    <summary class="hint">节点名（「加载节点」拉不到真节点时手动粘贴，例如机场按 UA 发牌）</summary>
+    <textarea id="nodeNames" rows="6" placeholder="一行一个节点名，也可以整段粘贴 Clash 配置（含 proxies:）"></textarea>
+  </details>
+</details>
+
+<section class="card" id="gen">
+  <div class="head">
+    <h2 class="title" data-step="3">生成</h2>
+    <div role="tablist" class="seg">
+      <button role="tab" aria-controls="pA">方案 A　mihomo 配置文件</button>
+      <button role="tab" aria-controls="pB">方案 B　subconverter 链接</button>
+    </div>
+  </div>
+
+  <div class="panes">
+  <section role="tabpanel" id="pA">
+    <p class="hint">每个订阅成为一个 proxy-provider（jc、jc2…），由 mihomo 内核自己拉取解析。下载后在客户端「导入本地文件」；换订阅就回来重新生成。</p>
+    <label class="inline"><input type="checkbox" id="withSplit" checked> 加入分流设置里的分流 <small>（勾选 = mihomo-full.yaml，不勾 = mihomo.yaml）</small></label>
+    <label class="inline"><input type="checkbox" id="ads" checked> 广告拦截 <small>（category-ads-all；内存紧的路由器可不勾）</small></label>
+    <label for="ua">订阅 User-Agent <small class="hint">机场常按 UA 决定给不给真节点：内核默认发 <code>clash.meta/v*</code>，有的机场（如飞鸟云）只回 3 条 <code>127.0.0.1</code> 占位节点。下拉里是实测拿得到真节点的几个，也可以自己填；<b>默认已填 clash-verge/v2.4.0，清空 = 用内核默认</b></small></label>
+    <input id="ua" list="uaList" autocomplete="off" placeholder="留空 = 内核默认">
+    <datalist id="uaList">
+      <option value="clash-verge/v2.4.0"></option>
+      <option value="ClashMetaForAndroid/2.11.1"></option>
+      <option value="mihomo/1.19.32"></option>
+      <option value="clash.meta"></option>
+    </datalist>
+    <div class="row"><button id="genA" class="primary">生成并下载</button><button id="copyA">复制配置</button><span id="msgA" role="status"></span></div>
+    <div id="outBox" hidden>
+      <label for="outA">生成的配置</label>
+      <textarea id="outA" rows="14" readonly></textarea>
+    </div>
+  </section>
+
+  <section role="tabpanel" id="pB">
+    <p class="hint">等效于 sub.v1.mk 生成后，把 config= 后面整段换成远程配置（自己的修复版或不良林原版）。</p>
+    <div role="tablist">
+      <button role="tab" aria-controls="bGen">生成</button>
+      <button role="tab" aria-controls="bCheck">检查</button>
+      <button role="tab" aria-controls="bAll">测试后端</button>
+    </div>
+
+    <div class="panes">
+    <div role="tabpanel" id="bGen">
+      <label for="target">生成类型</label>
+      <select id="target">
+        <option value="clash">Clash（Clash Party / Clash Meta / OpenClash）</option>
+        <option value="mixed">混合订阅 mixed（HomeProxy 用这个）</option>
+        <option value="singbox">Sing-Box</option>
+        <option value="v2ray">V2Ray（会丢弃 ss 等非 vmess 类节点）</option>
+      </select>
+      <label for="configSrc">远程配置 <small class="hint">修复版：规则同方案 A、各后端统一用 clash-base.yaml 的 DNS 段，可加分流；原版：原两步走用的 nodnsleak.ini，不含分流，DNS 段由后端决定；自定义：在下面填别的 ini 地址。选择会记在本浏览器里</small></label>
+      <div class="combo">
+        <select id="configSrc" autocomplete="off">
+          <option value="own">自己的修复版（Gist）</option>
+          <option value="original">不良林原版（cf.buliang0.cf）</option>
+          <option value="custom">自定义地址</option>
+        </select>
+        <input id="config" aria-label="远程配置地址" autocomplete="off" placeholder="https://…/xxx.ini">
+      </div>
+      <label class="inline"><input type="checkbox" id="splitB" autocomplete="off"> 加入分流设置里的分流（仅修复版）</label>
+      <small class="hint">用 nodnsleak-full.ini，需先在「分流设置 → 同步到方案 B」推送过。用它时摘掉 Clash Party 覆写和 OpenClash 覆写模块，否则组名重复、内核拒绝启动</small>
+
+      <label for="backend">后端地址 <small class="hint">某个挂了就换一个（「测试后端」可一次测全部）；自建端口不是 25500 的话，改源码里 127.0.0.1 那一项再重新部署</small></label>
+      <!-- 2026-10-13 实测：以下四个都保留 ss/trojan/vless-reality/hy2/anytls，远程配置生效，规则/代理组逐字相同。
+           淘汰：bianyuan/subcsub/sublink 丢 vless、hy2；asailor 不读远程配置；xeton/dler/id9/wcc 等宕机 -->
+      <select id="backend">
+        <option value="https://subapi.cmliussss.net">CM（快）　subapi.cmliussss.net</option>
+        <option value="https://subapi.fxxk.dedyn.io">CM 备用（快，时有连不上）　subapi.fxxk.dedyn.io</option>
+        <option value="https://url.v1.mk">肥羊备用（慢）　url.v1.mk</option>
+        <option value="https://api.v1.mk">肥羊（慢）　api.v1.mk</option>
+        <option value="http://127.0.0.1:25500">本地自建 subconverter　127.0.0.1:25500</option>
+      </select>
+
+      <div class="row"><button id="go" class="primary">生成并复制</button><small>生成后自动跳到「检查」</small></div>
+    </div>
+
+    <div role="tabpanel" id="bCheck">
+      <label for="link">最终订阅链接 <small class="hint">「生成」后自动填入并检查；也可粘贴已有链接来检查</small></label>
+      <input id="link">
+      <div class="row"><button id="check">检查链接</button><span id="copied" role="status"></span></div>
+      <div id="report" class="report" role="status"></div>
+    </div>
+
+    <div role="tabpanel" id="bAll">
+      <p class="hint">订阅框为空：用内置的 8 种协议假节点测，看各后端会不会丢协议，不涉及真实订阅。填了订阅：用真实订阅测，能发现机场拒绝某个后端拉取（订阅地址会发给每个后端）。挂了的到「生成」里换掉。</p>
+      <div class="row"><button id="all">测试全部后端</button></div>
+      <div id="allReport" class="report" role="status"></div>
+    </div>
+    </div>
+  </section>
+  </div>
+</section>
+</main>
+
+<template id="card">
+  <div role="tabpanel">
+    <label>组名 <small class="hint">可带 emoji；不能含 , # :</small><input data-k="name"></label>
+    <label>节点关键词 <small class="hint">用 | 分隔，不区分大小写；留空 = 全部节点</small><input data-k="kw"></label>
+    <small class="hit"></small>
+    <label>类型
+      <select data-k="type"><option value="select">手动选择</option><option value="url-test">自动测速（选延迟最低）</option><option value="both">手动 + 自动（默认自动，可手动固定节点）</option></select>
+    </label>
+    <label class="inline"><input type="checkbox" data-k="region"> 按地区拆自动子组 <small class="hint">（仅「手动 + 自动」；每个地区一个测速子组，按上次加载的节点名识别。子组取该地区全部节点，关键词只决定拆出哪些地区）</small></label>
+    <label class="inline"><input type="checkbox" data-k="direct"> 可选直连 DIRECT</label>
+    <label class="inline"><input type="checkbox" data-k="noUdp"> 禁用 UDP</label>
+    <label>域名 / 规则 <small class="hint">一行一条，策略名自动补上。<code>claude.ai</code> = 该域名及其子域名（<code>+.claude.ai</code>、<code>*.claude.ai</code>、<code>||claude.ai^</code> 同义）；也可写 <code>DOMAIN-KEYWORD,claude</code>、<code>DOMAIN,a.b.com</code>、<code>IP-CIDR,1.2.3.0/24,no-resolve</code>，或 v2ray 的 <code>full:</code> <code>keyword:</code> <code>regexp:</code>。YAML payload、sing-box 规则集 JSON 可整段粘贴</small>
+      <textarea data-k="rules" rows="6"></textarea>
+    </label>
+    <div class="row"><button class="del">删除此组</button></div>
+  </div>
+</template>
+
+<script type="text/plain" id="tplA">
+# 由 快速转换.html「方案 A」生成。改规则 / 分流请在页面里改完重新生成，别直接改这份
+# 方案 A：mihomo 内核直接解析机场订阅 + 本地规则 + DNS 防泄露
+# 适用：Clash Party / Clash Meta for Android / OpenClash（Meta 内核）
+#
+# 换订阅 / 换机场 / 多机场聚合 → 页面订阅框里改（每行一个，自动成 jc、jc2…）后重新生成
+# 内核解析不了某机场         → 订阅框里填 sub.v1.mk 转换后的链接，末尾加 &list=true（方案 A′）
+# 彻底退回两步走             → 客户端里切回旧的 sub.v1.mk 订阅配置（方案 B，别删）
+#
+# 只有 3 个节点、server 全是 127.0.0.1 → 机场按 UA 发牌，页面填「订阅 User-Agent」= clash-verge/v2.4.0 重新生成
+# 改了 UA / token 不会立刻生效：内核读 provider 缓存，等 interval 3600s，或手动刷：
+#   OpenClash   curl -X PUT -H "Authorization: Bearer <面板密钥>" http://127.0.0.1:9090/providers/proxies/jc
+#   Clash Party 删 <数据目录>/work/proxies/<订阅 URL 的 md5>，或在代理页对 jc 点更新
+#
+# 注意：客户端的「DNS 覆写/接管 DNS」要关掉，否则下面的 dns 段不生效。
+
+mixed-port: 7890
+mode: rule
+log-level: info
+ipv6: false
+unified-delay: true
+
+# 下面的 GEOSITE / GEOIP / geosite: 由页面换成 MetaCubeX meta-rules-dat 的 mrs 规则集（rule-providers 末尾 geosite-* / geoip-*），
+# 不加载 GeoSite.dat / MMDB：完整版 GeoSite.dat 在 512M 路由器上会 OOM。GEOIP,lan 是内核内置判断，不用数据文件
+
+proxy-providers:
+#PROVIDERS#
+
+# 两步走里 ACL4SSR 的两份列表，geosite/geoip 没有等价物，原样引入（jsdelivr 镜像，国内可直连）
+rule-providers:
+  unban: # 广告规则的误杀白名单
+    type: http
+    behavior: classical
+    format: text
+    url: https://testingcf.jsdelivr.net/gh/ACL4SSR/ACL4SSR@master/Clash/UnBan.list
+    interval: 86400
+    proxy: DIRECT
+  cncompany: # 国内厂商海外机房 IP（阿里云/腾讯云等），GEOIP,CN 覆盖不到
+    type: http
+    behavior: classical
+    format: text
+    url: https://testingcf.jsdelivr.net/gh/ACL4SSR/ACL4SSR@master/Clash/ChinaCompanyIp.list
+    interval: 86400
+    proxy: DIRECT
+#GEO#
+
+proxy-groups:
+#GROUPS#
+  - name: 🚀 节点选择
+    type: select
+    proxies: [♻️ 自动选择, DIRECT]
+    include-all-providers: true
+  - name: ♻️ 自动选择
+    type: url-test
+    include-all-providers: true
+    url: https://www.gstatic.com/generate_204
+    interval: 300
+    tolerance: 50
+
+dns:
+  enable: true
+  ipv6: false
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  # 这些域名拿到假 IP 会出问题：Windows 联网检测（任务栏显示无网络）、NTP 对时、QQ 快捷登录
+  fake-ip-filter:
+#FAKE#
+  respect-rules: true # 走代理的域名，DNS 查询也走代理
+  default-nameserver: [223.5.5.5, 119.29.29.29]
+  proxy-server-nameserver: [https://223.5.5.5/dns-query]
+  direct-nameserver: [https://223.5.5.5/dns-query, https://doh.pub/dns-query] # 直连的域名（含订阅、规则集地址）用国内 DoH，启动时不依赖代理组
+  nameserver: [https://1.1.1.1/dns-query, https://8.8.8.8/dns-query]
+  nameserver-policy:
+    "geosite:cn,private": [https://223.5.5.5/dns-query, https://doh.pub/dns-query]
+
+# TUN 下浏览器开了「安全 DNS」等绕过劫持的情况，连接只带 IP；嗅探从 TLS/HTTP 里取回域名，让域名规则照样生效
+sniffer:
+  enable: true
+  sniff:
+    HTTP: { ports: [80, 8080-8880] }
+    TLS: { ports: [443, 8443] }
+    QUIC: { ports: [443, 8443] }
+
+# 翻译自 nodnsleak.ini；国内域名用 geosite cn 分类（比 ACL4SSR 全得多）
+# 分流规则必须是域名类，或 IP 类加 no-resolve，否则会在本地解析域名、泄露 DNS
+rules:
+#RULES#
+  - DOMAIN-SUFFIX,xn--ngstr-lra8j.com,🚀 节点选择
+  - DOMAIN-SUFFIX,services.googleapis.cn,🚀 节点选择
+  - GEOSITE,google-cn,🚀 节点选择
+  - GEOSITE,private,DIRECT
+  - GEOIP,lan,DIRECT,no-resolve
+  - IP-CIDR,100.64.0.0/10,DIRECT,no-resolve # 运营商大内网 / Tailscale：原 GEOIP,private 含这段，GEOIP,lan 不含
+  - RULE-SET,unban,DIRECT
+  - GEOSITE,category-ads-all,REJECT
+  - GEOSITE,cn,DIRECT
+  - RULE-SET,cncompany,DIRECT,no-resolve
+  - GEOIP,CN,DIRECT,no-resolve
+  - MATCH,🚀 节点选择
+</script>
+
+<script>
+const $ = id => document.getElementById(id);
+const lines = s => s.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+
+// 第一步：sub.v1.mk 生成的链接，config= 之前的部分（取自其 98.*.js 的 makeUrl）
+// 第二步：config= 之后整段替换成 ini 地址（后面的 emoji/new_name 等参数随之丢弃）；编码后拼接：
+// OpenClash 添加配置页（不开在线转换时）按 https:// 切分，裸的 config=https:// 会被当成第二个链接而报「格式不正确」
+function buildUrl({ subs, target, backend, config }) {
+  return backend.replace(/\/+$/, '') + '/sub?target=' + target +
+    '&url=' + encodeURIComponent(lines(subs).join('|')) + '&insert=false&config=' + encodeURIComponent(config);
+}
+
+// 机场常把流量/到期信息伪装成节点，它们连不上，不算可用节点
+const INFO = /剩余|到期|过期|流量|官网|重置|套餐|expire|traffic/i;
+const b64 = s => new TextDecoder().decode(Uint8Array.from(atob(s.trim().replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)));
+const unq = s => s.trim().replace(/^(["'])(.*)\1$/, '$2');
+const dec = s => { try { return decodeURIComponent(s); } catch { return s; } };
+
+// 节点链接里的服务器地址：scheme://[userinfo@]host:port[/?#…]；vmess 在 base64 JSON 里，旧式 ss 是整段 base64
+function hostPort(l, type) {
+  if (type === 'vmess') { const j = JSON.parse(b64(l.slice(8))); return { server: j.add, port: +j.port }; }
+  let a = l.split('://')[1].split('#')[0];
+  a = type === 'ss' && !a.includes('@') ? b64(a.split('?')[0]) : a.split('?')[0];
+  a = a.slice(a.lastIndexOf('@') + 1).split('/')[0];
+  const m = a.match(/^\[(.+)\]:(\d+)$/) || a.match(/^(.+):(\d+)$/);
+  return m ? { server: m[1], port: +m[2] } : { server: a };
+}
+
+// 按返回内容识别格式（不按所选类型），返回 { format, nodes:[{name,type,server,port}], groups?, rules?, dns? } 或 null
+function parse(text) {
+  try {
+    const j = JSON.parse(text), out = j.outbounds || [];
+    return { format: 'sing-box', nodes: out.filter(o => o.server).map(o => ({ name: o.tag, type: o.type, server: o.server, port: o.server_port })),
+      groups: out.filter(o => o.outbounds).map(o => o.tag), rules: (j.route?.rules || []).length, dns: !!j.dns };
+  } catch {}
+  if (/^proxies:/m.test(text)) {
+    const section = key => (text.match(new RegExp('^' + key + ':.*\\n((?:[ \\t-].*(?:\\n|$))*)', 'm')) || [])[1] || '';
+    const nodes = section('proxies').split(/^\s*- /m).slice(1).map(item => ({
+      name: unq((item.match(/name:\s*("[^"]*"|'[^']*'|[^,\n}]+)/) || [])[1] || '?'),
+      type: (item.match(/type:\s*(\w+)/) || [])[1] || '?',
+      // 前面要求是行首 / 空白 / { / ,：servername: 之类不会被当成 server:
+      server: unq((item.match(/(?:^|[\s{,])server:\s*("[^"]*"|'[^']*'|[^,\n}]+)/) || [])[1] || ''),
+      port: +(item.match(/(?:^|[\s{,])port:\s*(\d+)/) || [])[1] || undefined }));
+    const groups = [...section('proxy-groups').matchAll(/^\s*- name:\s*(.+)$/gm)].map(m => unq(m[1]));
+    const rules = (section('rules').match(/^\s*- /gm) || []).length;
+    return { format: 'Clash YAML', nodes, groups, rules, dns: /^dns:\s*\n\s+enable:\s*true/m.test(text) };
+  }
+  let lines = [];
+  try { lines = b64(text).split(/\r?\n/).filter(l => l.includes('://')); } catch {}
+  if (!lines.length) return null;
+  return { format: '通用链接 (base64)', nodes: lines.map(l => {
+    const type = l.split('://')[0];
+    let name = dec(l.split('#')[1] || '');
+    if (type === 'vmess') try { name = JSON.parse(b64(l.slice(8))).ps; } catch {}
+    let hp = {};
+    try { hp = hostPort(l, type); } catch {}
+    return { name, type, ...hp };
+  }) };
+}
+
+// 标签页：标签的 aria-controls 指向面板，同一标签栏里只显示选中的那个面板
+function selectTab(tab) {
+  for (const t of tab.parentElement.querySelectorAll('[role=tab]')) {
+    t.setAttribute('aria-selected', t === tab);
+    $(t.getAttribute('aria-controls')).hidden = t !== tab;
+  }
+}
+// 用户切换标签：.panes 高度从旧页平滑过渡到新页，新页淡入；页面加载时的初始选中不走这里
+const still = matchMedia('(prefers-reduced-motion: reduce)');
+function switchTab(tab) {
+  const panel = $(tab.getAttribute('aria-controls')), box = panel.parentElement;
+  // 容器看不见（如分流设置收起时重绘分流组）就直接切，不做过渡
+  if (!box.classList.contains('panes') || still.matches || !box.checkVisibility()) return selectTab(tab);
+  const from = box.offsetHeight; // 上一次过渡没播完时，这里取到的是过渡中的高度，接着往下过渡不会跳
+  box.getAnimations().forEach(a => a.cancel());
+  selectTab(tab);
+  const to = box.offsetHeight;
+  panel.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200 });
+  if (from && from !== to) box.animate([{ height: from + 'px' }, { height: to + 'px' }], { duration: 200, easing: 'ease' });
+}
+const show = id => switchTab(document.querySelector(`[aria-controls="${id}"]`));
+document.addEventListener('click', e => { const t = e.target.closest('[role=tab]'); if (t) switchTab(t); });
+document.querySelectorAll('[role=tablist]').forEach(l => selectTab(l.querySelector('[role=tab]')));
+
+const r = $('report');
+const say = (t, tag = 'p', box = r) => box.appendChild(Object.assign(document.createElement(tag), { textContent: t }));
+const fields = () => Object.fromEntries(['subs', 'target', 'backend', 'config'].map(id => [id, $(id).value.trim()]));
+
+// stop：可选的 AbortSignal，节点检测的「停止」用；转换流程不传
+async function fetchSub(link, stop) {
+  const t = performance.now(), res = await fetch(link, { signal: AbortSignal.any([AbortSignal.timeout(60000), ...(stop ? [stop] : [])]) });
+  return { res, text: await res.text(), sec: ((performance.now() - t) / 1000).toFixed(1) };
+}
+
+// 网络请求进行中：按钮标 aria-busy，期间再点直接忽略，免得重复发请求（不用 disabled：禁用已聚焦的按钮会丢键盘焦点）
+const busy = fn => async e => {
+  const b = e.currentTarget;
+  if (b.getAttribute('aria-busy') === 'true') return;
+  b.setAttribute('aria-busy', 'true');
+  try { await fn(e); } finally { b.removeAttribute('aria-busy'); }
+};
+
+async function check() {
+  const link = $('link').value.trim();
+  r.replaceChildren();
+  lit3(false);
+  if (!link) return say('请先生成或粘贴链接');
+  say('⏳ 正在拉取并解析…');
+  let res, text;
+  try { ({ res, text } = await fetchSub(link)); }
+  catch (e) { r.replaceChildren(); return say('❌ 拉取失败：' + e.message + '（网络问题、超时，或后端不允许网页读取）'); }
+  r.replaceChildren();
+  if (!res.ok) return say(`❌ 转换失败 HTTP ${res.status}：${text.slice(0, 200)}`);
+  if (!text.trim()) return say('❌ 返回为空：该生成类型不支持这些节点的协议，换成 Clash 或混合订阅再试');
+  const p = parse(text);
+  if (!p) return say('❌ 无法识别返回内容：' + text.slice(0, 200));
+
+  const info = p.nodes.filter(n => INFO.test(n.name)).length, real = p.nodes.length - info;
+  const extra = info ? `（另有 ${info} 个流量/到期信息条目）` : '';
+  say(real ? `✅ 转换成功：${real} 个节点${extra}` : `❌ 没有可用节点${extra}，订阅可能已过期或被机场拒绝`);
+  lit3(real > 0);
+  // 记下节点名给按地区拆分用；地区变了就提醒重新生成（配置里的地区子组是生成时写死的）
+  if (real) {
+    const before = regionPlan();
+    keepNodes(p.nodes.map(n => n.name).filter(n => !INFO.test(n)));
+    const after = regionPlan();
+    if (before && before !== after) say(`⚠️ 节点地区有变化，方案 A 要重新生成，方案 B 要重新「同步到 Gist」：${after}`);
+    renderCards();
+  }
+  const byType = {};
+  p.nodes.forEach(n => byType[n.type] = (byType[n.type] || 0) + 1);
+  say(`格式：${p.format}　协议：${Object.entries(byType).map(([k, v]) => `${k}×${v}`).join('，') || '无'}`);
+  if (p.groups) say(`代理组：${p.groups.join('，') || '无'}　规则：${p.rules} 条　DNS 段：${p.dns ? '已启用' : '无'}`);
+
+  const d = r.appendChild(document.createElement('details'));
+  d.appendChild(Object.assign(document.createElement('summary'), { textContent: `节点列表（${p.nodes.length}）` }));
+  const ol = d.appendChild(document.createElement('ol'));
+  p.nodes.forEach(n => ol.appendChild(Object.assign(document.createElement('li'),
+    { textContent: `[${n.type}] ${n.name}` + (INFO.test(n.name) ? '  ← 信息条目' : '') })));
+  // ponytail: 浏览器无法建立代理连接，连通性留给客户端测；要在这里测需借本地 mihomo 的 API
+  say('注：这里确认的是"解析出了节点"；节点能否连通，请在客户端里测延迟（♻️ 自动选择组会自动测）。', 'small');
+}
+
+// 订阅框为空时用的假节点：每种协议一个，服务器不存在，只测后端能不能解析。
+// 按节点名认协议（Clash 输出里 ss 和 ss2022 的 type 都是 ss，光看 type 分不出来）
+const b64e = s => btoa(s).replace(/=+$/, '');
+const UUID = '11111111-2222-4333-8444-555555555555';
+const FAKE = [
+  ['ss', `ss://${b64e('aes-128-gcm:test')}@ss.example.com:8388#T-ss`],
+  ['ss2022', `ss://${b64e('2022-blake3-aes-128-gcm:AAAAAAAAAAAAAAAAAAAAAA==')}@ss2022.example.com:8389#T-ss2022`],
+  ['vmess-ws', 'vmess://' + btoa(JSON.stringify({ v: '2', ps: 'T-vmess-ws', add: 'vmess.example.com', port: '443', id: UUID, aid: '0',
+    scy: 'auto', net: 'ws', host: 'vmess.example.com', path: '/ws', tls: 'tls', sni: 'vmess.example.com' }))],
+  ['vless-reality', `vless://${UUID}@vless.example.com:443?encryption=none&flow=xtls-rprx-vision&security=reality&sni=www.microsoft.com&fp=chrome&pbk=SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc&sid=6ba85179&type=tcp#T-vless-reality`],
+  ['trojan', 'trojan://test@trojan.example.com:443?sni=trojan.example.com#T-trojan'],
+  ['hysteria2', 'hysteria2://test@hy2.example.com:443?sni=hy2.example.com#T-hysteria2'],
+  ['tuic', `tuic://${UUID}:test@tuic.example.com:443?congestion_control=bbr&alpn=h3&sni=tuic.example.com#T-tuic`],
+  ['anytls', 'anytls://test@anytls.example.com:443?sni=anytls.example.com#T-anytls'],
+];
+
+// 同时发给列表里所有公共后端，比较谁能用；订阅框为空用假节点，否则用真实订阅（订阅地址会发给每个后端）
+$('all').onclick = busy(async () => {
+  const f = fields(), box = $('allReport'), put = (t, tag) => say(t, tag, box);
+  const fake = !f.subs;
+  // subconverter 的 url= 直接接受用 | 连接的节点链接，buildUrl 照常拼
+  if (fake) f.subs = FAKE.map(([, link]) => link).join('\n');
+  const note = fake ? `🧪 订阅框为空，本次用内置假节点：${FAKE.map(([k]) => k).join('、')}` : '📡 本次用订阅框里的真实订阅';
+  const list = [...$('backend').options].map(o => o.value).filter(b => b.startsWith('https://'));
+  box.replaceChildren();
+  put(note);
+  put(`⏳ 正在同时测试 ${list.length} 个后端（最长 60 秒）…`);
+  const lines = await Promise.all(list.map(async b => {
+    try {
+      const { res, text, sec } = await fetchSub(buildUrl({ ...f, backend: b }));
+      const p = res.ok && parse(text);
+      if (!p) return `❌ ${b}　HTTP ${res.status}`;
+      const real = p.nodes.filter(n => !INFO.test(n.name)).length;
+      const line = `${b}　${sec}s　节点 ${real}　规则 ${p.rules ?? '-'}　DNS 段 ${p.dns ? '有' : '无'}`;
+      if (!fake) return `${real ? '✅' : '❌'} ${line}`;
+      // 后端可能给节点名加 emoji 前缀，所以按结尾匹配
+      const lost = FAKE.map(([k]) => k).filter(k => !p.nodes.some(n => n.name.endsWith('T-' + k)));
+      return `${!real ? '❌' : lost.length ? '⚠️' : '✅'} ${line}　${lost.length ? '丢了：' + lost.join('、') : `${FAKE.length} 个协议都在`}`;
+    } catch (e) { return `❌ ${b}　${e.name === 'TimeoutError' ? '超时' : '连不上'}`; }
+  }));
+  box.replaceChildren();
+  put(note);
+  lines.forEach(l => put(l));
+  put(fake ? '丢了协议的后端别用。假节点只测后端的解析能力；机场是否拒绝某个后端拉取，要填上真实订阅再测。「DNS 段 无」的后端：Clash Party 开 TUN 时要打开「DNS 覆写」，否则 DNS 走系统、会泄露。'
+    : '节点数不同 = 该后端丢了某些协议，别用它。「DNS 段 无」的后端：Clash Party 开 TUN 时要打开「DNS 覆写」，否则 DNS 走系统、会泄露。', 'small');
+});
+
+$('go').onclick = busy(async () => {
+  const f = fields();
+  show('bCheck');
+  if (!f.subs) { $('copied').textContent = '请先在 ① 填订阅链接'; return; }
+  $('link').value = buildUrl(f);
+  try { await navigator.clipboard.writeText($('link').value); $('copied').textContent = '✅ 已复制'; }
+  catch { $('copied').textContent = '复制失败，请手动复制下方链接'; }
+  await check();
+});
+$('check').onclick = busy(check);
+
+// ===== 方案 A =====
+// 默认分流 = 原 Clash Party 覆写「claude bybit分流」
+const DEFAULT = {
+  pre: `# 拦截 WebRTC STUN 探测（杜绝公网 IP 泄露）
+DST-PORT,3478,REJECT
+DST-PORT,5349,REJECT
+DST-PORT,19302,REJECT
+# 拦截 Claude QUIC（强制降级为稳定 TCP）
+AND,((NETWORK,udp),(DST-PORT,443),(OR,((DOMAIN-KEYWORD,claude),(DOMAIN-KEYWORD,anthropic)))),REJECT`,
+  fake: `geosite:private
++.lan
++.local
++.msftconnecttest.com
++.msftncsi.com
+time.*.com
+ntp.*.com
++.market.xiaomi.com
+localhost.ptlogin2.qq.com
+# —— 以下导入自 OpenClash 自带的 Fake-IP-Filter 列表（2026-10-28，路由器 /etc/openclash/custom/openclash_custom_fake_filter.list）——
+#LAN
+*.lan
+*.localdomain
+*.example
+*.invalid
+*.localhost
+*.test
+*.local
+*.home.arpa
+*.direct
+cable.auth.com
+network-test.debian.org
+detectportal.firefox.com
+resolver1.opendns.com
+global.turn.twilio.com
+global.stun.twilio.com
+app.yinxiang.com
+injections.adguard.org
+localhost.*.weixin.qq.com
+*.blzstatic.cn
+*.cmpassport.com
+id6.me
+open.e.189.cn
+opencloud.wostore.cn
+id.mail.wo.cn
+mdn.open.wo.cn
+hmrz.wo.cn
+nishub1.10010.com
+enrichgw.10010.com
+*.wosms.cn
+*.jegotrip.com.cn
+*.icitymobile.mobi
+*.pingan.com.cn
+*.cmbchina.com
+*.10099.com.cn
+*.microdone.cn
+PDC._msDCS.*.*
+DC._msDCS.*.*
+GC._msDCS.*.*
+#放行NTP服务
+time.*.gov
+time.*.edu.cn
+time.*.apple.com
+time-ios.apple.com
+time1.*.com
+time2.*.com
+time3.*.com
+time4.*.com
+time5.*.com
+time6.*.com
+time7.*.com
+ntp1.*.com
+ntp2.*.com
+ntp3.*.com
+ntp4.*.com
+ntp5.*.com
+ntp6.*.com
+ntp7.*.com
+*.time.edu.cn
+*.ntp.org.cn
++.pool.ntp.org
+time1.cloud.tencent.com
+#放行网易云音乐
+music.163.com
+*.music.163.com
+*.126.net
+#百度音乐
+musicapi.taihe.com
+music.taihe.com
+#酷狗音乐
+songsearch.kugou.com
+trackercdn.kugou.com
+#酷我音乐
+*.kuwo.cn
+#JOOX音乐
+api-jooxtt.sanook.com
+api.joox.com
+joox.com
+#QQ音乐
+y.qq.com
+*.y.qq.com
+streamoc.music.tc.qq.com
+mobileoc.music.tc.qq.com
+isure.stream.qqmusic.qq.com
+dl.stream.qqmusic.qq.com
+aqqmusic.tc.qq.com
+amobile.music.tc.qq.com
+#虾米音乐
+*.xiami.com
+#咪咕音乐
+*.music.migu.cn
+music.migu.cn
+#win10本地连接检测
+#QQ登录
+localhost.sec.qq.com
++.qq.com
++.tencent.com
+#Game
+#Nintendo Switch
++.srv.nintendo.net
+*.n.n.srv.nintendo.net
++.cdn.nintendo.net
+#Sony PlayStation
++.stun.playstation.net
+#Microsoft Xbox
+xbox.*.*.microsoft.com
+*.*.xboxlive.com
+xbox.*.microsoft.com
+xnotify.xboxlive.com
+#Wotgame
++.battle.net
++.battlenet.com.cn
++.wotgame.cn
++.wggames.cn
++.wowsgame.cn
++.wargaming.net
+#Golang
+proxy.golang.org
+#STUN
+stun.*.*
+stun.*.*.*
++.stun.*.*
++.stun.*.*.*
++.stun.*.*.*.*
++.stun.*.*.*.*.*
+#Linksys Router
+heartbeat.belkin.com
+*.linksys.com
+*.linksyssmartwifi.com
+#ASUS Router
+*.router.asus.com
+#Apple Software Update Service
+mesu.apple.com
+swscan.apple.com
+swquery.apple.com
+swdownload.apple.com
+swcdn.apple.com
+swdist.apple.com
+#Google
+lens.l.google.com
+stun.l.google.com
+na.b.g-tun.com
+#Netflix
++.nflxvideo.net
+#FinalFantasy XIV Worldwide Server & CN Server
+*.square-enix.com
+*.finalfantasyxiv.com
+*.ffxiv.com
+*.ff14.sdo.com
+ff.dorado.sdo.com
+#Bilibili
+*.mcdn.bilivideo.cn
+#Disney Plus
++.media.dssott.com
+#shark007 Codecs
+shark007.net
+#Mijia
+# Mijia Cloud（OpenClash 原表里这一行不是域名，已注释）
+#招商银行
++.cmbchina.com
++.cmbimg.com
+#AdGuard
+local.adguard.org
+#迅雷
++.sandai.net
++.n0808.com
+#UU Plugin
++.uu.163.com
+ps.res.netease.com
+#Wifi Calling
++.pub.3gppnetwork.org
+#GEOSITE(Meta core)
+#geosite:category-games
+#geosite:apple-cn
+#geosite:google-cn
+# *ofalias.*（OpenClash 原表里的写法，新版 mihomo 不认：* 必须单独占一段，已注释）
++.frp.one
++.naids.com
++.ofalias.com
++.ofalias.org
++.ofalias.net
++.uapis.cn
++.openfrp.net
++.natfrp.com
+registry.npmmirror.com
++.apple.com
++.agents-anywhere.com
++.cdn-apple.com
++.mzstatic.com
++.icloud.com
++.icloud-content.com
++.apple-cloudkit.com
++.aaplimg.com
++.apple-mapkit.com`,
+  groups: [
+    { name: '🪙 Bybit', kw: '日本|东京|大阪|埼玉|JP|Japan', type: 'select', direct: true, noUdp: false, rules: `DOMAIN-KEYWORD,bybit
+bybit.global
+DOMAIN,bybit.ada.support
+DOMAIN,bybit-exchange.github.io
+bybdc6.com
+byd3c3.com
+byapps.net
+byabcde.com
+bymj.io
+bycbe.com
+byapis.com
+bytick.com
+bycsi.com
+bybitglobal.com
+bybit.cloud
+bybit-global.com
+bybit.biz
+bybit.com` },
+    { name: '🤖 Claude', kw: '美国|美|波特兰|洛杉矶|硅谷|西雅图|芝加哥|US|USA|United States|台湾|台|台北|新北|TW|Taiwan', type: 'select', direct: true, noUdp: true, rules: `DOMAIN-KEYWORD,claude
+DOMAIN-KEYWORD,anthropic
+anthropic.com
+claude.ai
+claude.com
+clau.de
+claudemcpclient.com
+claudemcpcontent.com
+claudeusercontent.com
+DOMAIN,servd-anthropic-website.b-cdn.net
+DOMAIN,anthropic.com.cdn.cloudflare.net
+DOMAIN,anthropic.auth0.com
+DOMAIN,anthropic-com.ghost.io
+sentry.io
+statsigapi.net
+DOMAIN,browser-intake-us5-datadoghq.com
+DOMAIN-KEYWORD,datadog
+DOMAIN-KEYWORD,sift
+intercom.io
+intercomcdn.com
+DOMAIN,cdn.usefathom.com
+IP-CIDR,160.79.104.0/21,no-resolve
+IP-CIDR6,2607:6bc0::/32,no-resolve` },
+  ],
+};
+const KEY = 'mihomoSplit', NODES = 'nodeNames';
+let st, nodes = null; // nodes：最近一次「加载节点」或「检查」拿到的节点名，记在本浏览器（按地区拆分靠它，生成时不再去拉机场）
+try { st = JSON.parse(localStorage.getItem(KEY)); } catch {}
+try { nodes = JSON.parse(localStorage.getItem(NODES)); } catch {}
+st ||= structuredClone(DEFAULT);
+st.fake ??= DEFAULT.fake; // 早于 Fake-IP 过滤可编辑时存下的设置没有这一项
+const save = () => localStorage.setItem(KEY, JSON.stringify(st));
+const keepNodes = n => { nodes = n; localStorage.setItem(NODES, JSON.stringify(n)); };
+const kwOf = g => g.kw.trim().replace(/^\(\?i\)/, '');
+
+// 地区：代码[,别名] 中文名 匹配词。写进配置的正则 = 国旗 | 匹配词 | 两边不是字母的代码（US 不会匹配 RUS）；mihomo（RE2）没有零宽断言
+const flagOf = c => String.fromCodePoint(...[...c].map(x => x.charCodeAt(0) + 0x1F1A5));
+const REGIONS = `HK 香港 香港|Hong ?Kong
+TW 台湾 台湾|台北|新北|Taiwan
+JP 日本 日本|东京|大阪|埼玉|Japan|Tokyo|Osaka
+SG 新加坡 新加坡|狮城|Singapore
+US,USA 美国 美国|波特兰|洛杉矶|硅谷|西雅图|芝加哥|纽约|圣何塞|United ?States|America|Los ?Angeles|Seattle|San ?Jose
+KR 韩国 韩国|首尔|春川|Korea|Seoul
+GB,UK 英国 英国|伦敦|United ?Kingdom|Britain|London
+DE 德国 德国|法兰克福|Germany|Frankfurt
+FR 法国 法国|巴黎|France|Paris
+NL 荷兰 荷兰|阿姆斯特丹|Netherlands|Amsterdam
+CA 加拿大 加拿大|Canada
+AU 澳大利亚 澳大利亚|澳洲|悉尼|Australia|Sydney
+RU 俄罗斯 俄罗斯|莫斯科|Russia|Moscow
+TR 土耳其 土耳其|Turkey|Türkiye
+IN 印度 印度([^尼]|$)|India
+ID 印尼 印尼|印度尼西亚|Indonesia
+MY 马来西亚 马来西亚|吉隆坡|Malaysia
+TH 泰国 泰国|曼谷|Thailand
+VN 越南 越南|Vietnam
+PH 菲律宾 菲律宾|Philippines
+AR 阿根廷 阿根廷|Argentina
+BR 巴西 巴西|Brazil`.split('\n').map(l => {
+  const [c, label, ...w] = l.split(' '), codes = c.split(','), words = w.join(' ');
+  return { code: codes[0], codes, label, words, re: `${flagOf(codes[0])}|${words}|(^|[^A-Za-z])(${codes.join('|')})([^A-Za-z]|$)` };
+});
+// 节点名加国旗（方案 A 的 provider override）：面板的地区筛选只认国旗 / 英文代码，机场给纯中文名（美国01）就全掉进「其他」。
+// 只认行首：已经带国旗的名字不会再加一次；代码后面不能紧跟字母（IN 不会吃掉 Indonesia）
+const flagRules = () => REGIONS.map(r => {
+  // 表里第一列本来就是地区名，别在正则里重复一遍（印度那条带分组|，不能按 | 拆，只能整体判断）
+  const words = r.words.includes(r.label) ? r.words : `${r.label}|${r.words}`;
+  return `        - pattern: ${JSON.stringify(`(?i)^(?:${words})|^(?:${r.codes.join('|')})(?![A-Za-z])`)}\n` +
+         `          target: ${JSON.stringify(`${flagOf(r.code)} $0`)}`;
+}).join('\n');
+// 节点名有国旗就按国旗认（表里没有的国家也能认，按国旗本身分组），没有再按匹配词认
+function regionOf(n) {
+  const f = n.match(/[\u{1F1E6}-\u{1F1FF}]{2}/u)?.[0], code = f && String.fromCharCode(...[...f].map(x => x.codePointAt(0) - 0x1F1A5));
+  return REGIONS.find(r => code ? r.code === code : new RegExp(r.re, 'i').test(n)) || (code ? { code, label: code, re: f } : null);
+}
+// 本组关键词匹配到的节点里，节点数 ≥ 2 的地区，按节点数取前 4 个；不到 2 个地区就不拆。子组按地区跨组共用
+function regionsOf(g, where) {
+  if (!nodes?.length) throw new Error(`${where}：还没有节点名——先点「加载节点」，拉不到真节点就在下方手动粘贴`);
+  const kw = new RegExp(kwOf(g), 'i'), by = new Map();
+  for (const n of nodes) { const r = kw.test(n) && regionOf(n); if (r) by.set(r.code, { ...r, n: (by.get(r.code)?.n || 0) + 1 }); }
+  const list = [...by.values()].filter(r => r.n >= 2).sort((a, b) => b.n - a.n).slice(0, 4)
+    .map(r => ({ ...r, name: `${flagOf(r.code)} ${r.label} 自动` }));
+  return list.length > 1 ? list : [];
+}
+const splits = () => st.groups.filter(g => g.type === 'both' && g.region);
+// 没有节点名时（机场按 UA 发牌，浏览器改不了 UA）退一步：关键词里本来就写了地区名（美国|台湾|JP…），
+// 按词表把关键词里的地区挑出来，照样能拆，只是不数节点、也不会剔除空地区
+const kwRegions = g => {
+  const toks = new Set(kwOf(g).split('|').map(t => t.trim().toLowerCase()));
+  return REGIONS.filter(r => [...r.codes, ...r.words.split('|')]
+    .some(w => !/[\\()[\]{}+*?^$.]/.test(w) && toks.has(w.toLowerCase())))
+    .map(r => ({ ...r, name: `${flagOf(r.code)} ${r.label} 自动` }));
+};
+const regionsFor = (g, where) => {
+  const list = nodes?.length ? regionsOf(g, where) : kwRegions(g);
+  return list.length > 1 ? list.slice(0, 4) : [];
+};
+const regionPlan = () => { try { return splits().map(g => `${g.name.trim()}：${regionsFor(g, '').map(r => r.name).join('、') || '不拆'}`).join('；'); } catch { return ''; } };
+
+function hit(card, g) {
+  const el = card.querySelector('.hit');
+  // 没加载节点名时也把按地区拆的结果说出来（按关键词里的地区词识别）
+  if (!nodes?.length) {
+    const kw = g.type === 'both' && g.region && regionsFor(g, '');
+    return el.textContent = '点下方「加载节点」可预览这组会包含哪些节点' +
+      (kw ? `　地区子组（按关键词里的地区）：${kw.map(r => r.name).join('、')}` : '');
+  }
+  let re;
+  try { re = new RegExp(kwOf(g), 'i'); } catch { return el.textContent = '❌ 关键词不是合法正则'; }
+  const m = nodes.filter(n => re.test(n)), rs = g.type === 'both' && g.region && regionsFor(g, '');
+  el.textContent = `${m.length ? '✅' : '⚠️'} 匹配 ${m.length} / ${nodes.length} 个：${m.join('、') || '无（这组只剩 DIRECT 或为空）'}` +
+    (rs ? `　地区子组：${rs.map(r => `${r.name}（${nodes.filter(n => new RegExp(r.re, 'i').test(n)).length}）`).join('、') || '节点数 ≥ 2 的地区不到 2 个，不拆，同普通「手动 + 自动」'}` : '');
+}
+
+// 折叠时也能看到当前有哪些分流组
+const splitSum = () => $('splitSum').textContent = st.groups.map(g => g.name.trim() || '（未命名）').join('、') || '无分流组';
+
+// 配线架的灯只表示真实状态：① 填了订阅；② 有分流组；③ 最近一次生成 / 检查成功（改订阅后熄灭）。填了订阅，信号就沿线缆流到 ③
+function wire() {
+  const n = lines($('subs').value).length;
+  $('subs').closest('.card').toggleAttribute('data-ready', n > 0);
+  $('split').toggleAttribute('data-ready', st.groups.length > 0);
+  for (const c of [$('subs').closest('.card'), $('split')]) c.toggleAttribute('data-flow', n > 0);
+  $('subCount').textContent = n ? `${n} 条` : '';
+}
+const lit3 = ok => $('gen').toggleAttribute('data-ready', ok);
+$('subs').addEventListener('input', () => { lit3(false); wire(); });
+
+// 每个分流组 = 一个标签 + 一个面板 gp-<i>；sel 指定重绘后选中哪个面板，缺省保持当前
+function renderCards(sel) {
+  const cur = $('gtabs').querySelector('[aria-selected=true]')?.getAttribute('aria-controls');
+  $('pre').value = st.pre;
+  $('fake').value = st.fake;
+  const tabs = [], cards = st.groups.map((g, i) => {
+    const card = $('card').content.firstElementChild.cloneNode(true);
+    const tab = document.createElement('button');
+    const label = () => { tab.textContent = g.name.trim() || '（未命名）'; splitSum(); };
+    card.id = 'gp-' + i;
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-controls', card.id);
+    label();
+    tabs.push(tab);
+    const regionBox = card.querySelector('[data-k=region]'), both = () => regionBox.disabled = g.type !== 'both';
+    card.querySelectorAll('[data-k]').forEach(el => {
+      const k = el.dataset.k, prop = el.type === 'checkbox' ? 'checked' : 'value';
+      el[prop] = g[k] ?? false;
+      el.oninput = () => { g[k] = el[prop]; save(); if (/^(kw|type|region)$/.test(k)) { both(); hit(card, g); } if (k === 'name') label(); };
+    });
+    both();
+    card.querySelector('.del').onclick = () => {
+      if (confirm(`删除「${g.name}」这组及其全部域名？`)) { st.groups.splice(i, 1); save(); renderCards(i ? 'gp-' + (i - 1) : 'gp-pre'); }
+    };
+    hit(card, g);
+    return card;
+  });
+  $('gtabs').replaceChildren($('tabPre'), $('tabFake'), ...tabs, $('addG'), $('tabSync'));
+  $('cards').replaceChildren($('gp-pre'), $('gp-fake'), ...cards, $('gp-sync'));
+  splitSum();
+  wire();
+  const want = sel || cur;
+  show(want && $(want) ? want : 'gp-pre');
+}
+$('pre').oninput = () => { st.pre = $('pre').value; save(); };
+$('fake').oninput = () => { st.fake = $('fake').value; save(); };
+$('addG').onclick = () => {
+  st.groups.push({ name: '新分流组' + (st.groups.length + 1), kw: '', type: 'select', direct: true, noUdp: false, rules: '' });
+  save(); renderCards('gp-' + (st.groups.length - 1));
+};
+$('resetA').onclick = () => {
+  if (confirm('恢复默认会丢掉你改过的分流，确定？')) { st = structuredClone(DEFAULT); save(); renderCards('gp-pre'); }
+};
+
+// 借方案 B 选中的后端把订阅转成 Clash，只为拿节点名做预览（订阅地址会发给该后端）
+$('loadNodes').onclick = busy(async () => {
+  const f = fields(), msg = t => $('nodesMsg').textContent = t;
+  if (!f.subs) return msg('请先填订阅链接');
+  msg(`⏳ 正在通过 ${f.backend} 拉取节点…`);
+  try {
+    const { res, text } = await fetchSub(buildUrl({ ...f, target: 'clash' }));
+    const p = res.ok && parse(text);
+    if (!p) throw new Error('HTTP ' + res.status);
+    keepNodes(p.nodes.map(n => n.name).filter(n => !INFO.test(n)));
+    $('nodeNames').value = nodes.join('\n');
+    msg(`✅ 共 ${nodes.length} 个节点（不含流量/到期信息条目）`);
+  } catch (e) { msg(`❌ 拉取失败：${e.message}。到方案 B 换个后端再试`); }
+  renderCards();
+});
+if (nodes) $('nodesMsg').textContent = `已记住上次的 ${nodes.length} 个节点名（「加载节点」或「检查」时更新）`;
+// 有的机场按 UA 发牌（浏览器改不了 User-Agent），「加载节点」经后端也只能拿到占位节点 → 手动粘贴真节点名。
+// 整段 Clash 配置（含 proxies:）也认，直接粘 profile 文件内容即可
+const setNames = txt => {
+  let list;
+  try { list = /^\s*proxies\s*:/m.test(txt) ? parse(txt).nodes.map(n => n.name) : lines(txt); }
+  catch (e) { return $('nodesMsg').textContent = '❌ ' + e.message; }
+  list = list.filter(n => n && !INFO.test(n));
+  keepNodes(list);
+  $('nodesMsg').textContent = list.length ? `✅ 已手动指定 ${list.length} 个节点名（方案 A 的按地区拆子组按它识别）` : '';
+};
+$('nodeNames').value = nodes ? nodes.join('\n') : '';
+$('nodeNames').oninput = () => setNames($('nodeNames').value);
+
+// 组内一行 → 一条规则：裸域名 = DOMAIN-SUFFIX；「类型,值[,参数]」则把策略名插在值后面
+// 别处复制来的格式先转成「类型,值」：v2ray 前缀、sing-box 规则集 JSON 字段
+const V2 = { domain: 'DOMAIN-SUFFIX', full: 'DOMAIN', keyword: 'DOMAIN-KEYWORD', regexp: 'DOMAIN-REGEX' };
+const SB = { domain: 'DOMAIN', domain_suffix: 'DOMAIN-SUFFIX', domain_keyword: 'DOMAIN-KEYWORD', domain_regex: 'DOMAIN-REGEX', ip_cidr: 'IP-CIDR' };
+function fromJson(text, where) {
+  let j;
+  try { j = JSON.parse(text); } catch { throw new Error(`${where}：JSON 格式不对`); }
+  return (j.rules || []).flatMap(r => Object.entries(r).flatMap(([k, v]) => {
+    if (!SB[k]) throw new Error(`${where}：sing-box 字段「${k}」不支持（只认 ${Object.keys(SB).join('、')}）`);
+    return [].concat(v).map(x => k === 'ip_cidr' ? `${x.includes(':') ? 'IP-CIDR6' : 'IP-CIDR'},${x},no-resolve`
+      : `${SB[k]},${k === 'domain_suffix' ? x.replace(/^\./, '') : x}`);
+  })).join('\n');
+}
+// 整段 JSON → 规则行；YAML 规则集开头的 payload: 行跳过
+const groupText = (text, where) => text.trim().startsWith('{') ? fromJson(text, where) : text.replace(/^\s*payload:\s*$/gm, '');
+
+function groupRule(line, name, where) {
+  line = line.replace(/^(['"])(.*)\1$/, '$2'); // YAML 列表项的引号
+  const v2 = line.match(/^(domain|full|keyword|regexp):(.+)$/);
+  if (v2) line = `${V2[v2[1]]},${v2[2]}`;
+  if (/\s/.test(line)) throw new Error(`${where}：「${line}」不能含空格`);
+  if (!line.includes(',')) {
+    // AdGuard ||a.com^、+.a.com、*.a.com、.a.com 都按「该域名及其子域名」处理
+    const d = line.replace(/^\|\|(.+)\^$/, '$1').replace(/^[+*]?\./, '');
+    if (!/^[\p{L}\p{N}_-]+(\.[\p{L}\p{N}_-]+)+$/u.test(d)) throw new Error(`${where}：「${line}」不像域名`);
+    return `DOMAIN-SUFFIX,${d},${name}`;
+  }
+  const [type, value, ...opt] = line.split(',');
+  if (/^(AND|OR|NOT|SUB-RULE)$/.test(type)) throw new Error(`${where}：组合规则「${line}」请放到前置规则，自己写好策略名`);
+  if (type === 'RULE-SET') throw new Error(`${where}：页面不能定义规则集，「${line}」请改用 GEOSITE，或把规则集的内容贴进来`);
+  if (!/^[A-Z][A-Z0-9-]*$/.test(type) || !value) throw new Error(`${where}：「${line}」格式不对，应为 类型,值[,参数]`);
+  return [type, value, name, ...opt].join(',');
+}
+
+const ruleLines = (text, toRule) => lines(text).map(l => l.startsWith('#') ? `  ${l}\n` : `  - ${toRule(l.replace(/^-\s*/, ''))}\n`).join('');
+
+// 分流设置 → 方案 A 的代理组（yaml）、方案 B 的代理组（ini）、两边共用的规则（yaml）
+function splitParts() {
+  let groupsA = '', groupsB = '', rules = '', groupsRA = '', groupsRB = ''; // groupsR*：地区子组，排在所有分流组后面
+  const shared = new Set();
+  const names = new Set(['🚀 节点选择', '♻️ 自动选择', 'DIRECT', 'REJECT', 'REJECT-DROP', 'PASS']);
+  const url = 'https://www.gstatic.com/generate_204';
+  st.groups.forEach((g, i) => {
+    const name = g.name.trim(), kw = kwOf(g), test = g.type === 'url-test', where = `第 ${i + 1} 组「${name}」`;
+    if (!name) throw new Error(`第 ${i + 1} 组组名为空`);
+    if (/[,#:`]/.test(name)) throw new Error(`${where}：组名不能含 , # : \``);
+    if (names.has(name)) throw new Error(`${where}：组名重复或与内置组同名`);
+    names.add(name);
+    if (kw.includes('`')) throw new Error(`${where}：节点关键词不能含 \``);
+    try { new RegExp(kw); } catch { throw new Error(`${where}：节点关键词不是合法正则`); }
+    // 手动 + 自动：本组是手动选择，第一项（默认）是同一批节点的「<组名> 自动」测速子组，同 🚀 节点选择 + ♻️ 自动选择；DIRECT 只放手动组，测速不会选中直连
+    // 按地区拆：换成各地区的「<国旗> <地区> 自动」，地区子组跨组共用，只输出一次
+    const regions = g.type === 'both' && g.region ? regionsFor(g, where) : [];
+    const auto = g.type === 'both' && !regions.length && name + ' 自动';
+    if (auto && names.has(auto)) throw new Error(`${where}：自动子组「${auto}」与其他组重名`);
+    if (auto) names.add(auto);
+    for (const r of regions) {
+      if (shared.has(r.name)) continue;
+      if (names.has(r.name)) throw new Error(`${where}：地区子组「${r.name}」与其他组重名`);
+      names.add(r.name); shared.add(r.name);
+      // 空组在 mihomo 里会变成按直连放行的 COMPATIBLE，所以垫一个 REJECT：地区没节点 / 全挂时拒绝而不是直连。hidden：只在分流组里当成员，不单独占面板
+      groupsRA += [`  - name: ${JSON.stringify(r.name)}`, '    type: url-test', '    hidden: true', '    include-all: true',
+        `    filter: ${JSON.stringify('(?i)' + r.re)}`, `    url: ${url}`, '    interval: 300', '    tolerance: 50', '    proxies: [REJECT]'].join('\n') + '\n';
+      groupsRB += [`custom_proxy_group=${r.name}`, 'url-test', '[]REJECT', `(?i)(${r.re})`, url, '300,,50'].join('`') + '\n';
+    }
+    const pre = [...regions.map(r => r.name), ...(auto ? [auto] : []), ...(g.direct ? ['DIRECT'] : [])];
+    const groupA = (n, t, members) => [
+      `  - name: ${JSON.stringify(n)}`,
+      `    type: ${t ? 'url-test' : 'select'}`,
+      ...(g.noUdp ? ['    disable-udp: true'] : []),
+      '    include-all: true',
+      ...(kw ? [`    filter: ${JSON.stringify('(?i)' + kw)}`] : []),
+      ...(t ? [`    url: ${url}`, '    interval: 300', '    tolerance: 50'] : []),
+      ...(members.length ? [`    proxies: [${members.map(m => m === 'DIRECT' ? m : JSON.stringify(m)).join(', ')}]`] : []),
+    ].join('\n') + '\n';
+    groupsA += groupA(name, test, pre) + (auto ? groupA(auto, true, []) : '');
+    // subconverter 语法：组名`类型`成员…[`测速地址`间隔,,容差]；[]名字 是现成策略或组，其余按正则匹配节点名。没有 disable-udp
+    const groupB = (n, t, members) => [`custom_proxy_group=${n}`, t ? 'url-test' : 'select', ...members.map(m => '[]' + m),
+      kw ? `(?i)(${kw})` : '.*', ...(t ? [url, '300,,50'] : [])].join('`') + '\n';
+    groupsB += groupB(name, test, pre) + (auto ? groupB(auto, true, []) : '');
+    rules += `  # ${name}\n` + ruleLines(groupText(g.rules, where), l => groupRule(l, name, where));
+  });
+  return { groupsA: groupsA + groupsRA, groupsB: groupsB + groupsRB, rules: ruleLines(st.pre, l => l) + rules };
+}
+
+// GEOSITE,x / GEOIP,x（lan 除外）/ dns 里的 geosite:x → meta-rules-dat 的 mrs 规则集，并按引用补 rule-providers；含前置规则和分流组里用户写的
+const MRS = 'https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/';
+function geoSets(text) {
+  text = text.split('\n').map(l => {
+    const i = l.indexOf('#'), code = i < 0 ? l : l.slice(0, i); // 注释不动
+    return code.replace(/\b(GEOSITE|GEOIP),([^,)\s]+)/g, (m, t, v) => t === 'GEOIP' && /^lan$/i.test(v) ? m : `RULE-SET,${t.toLowerCase()}-${v.toLowerCase()}`)
+      .replace(/geosite:([^"'\s]+)/g, (_, v) => 'rule-set:' + v.split(',').map(x => 'geosite-' + x).join(',')) + (i < 0 ? '' : l.slice(i));
+  }).join('\n');
+  const sets = new Set(text.replace(/#.*$/gm, '').match(/\bgeo(site|ip)-[^,)\s"'\]]+/g));
+  const bad = [...sets].find(s => !/^geo(site|ip)-[a-z0-9!-]+$/.test(s));
+  if (bad) throw new Error(`「${bad}」不是 meta-rules-dat 的分类名（不支持 @属性 写法）`);
+  return text.replace('#GEO#\n', () => [...sets].map(s => { const [, t, v] = s.match(/^geo(site|ip)-(.+)$/); return `  ${s}:
+    type: http
+    behavior: ${t === 'ip' ? 'ipcidr' : 'domain'}
+    format: mrs
+    url: ${MRS}geo${t}/${v}.mrs
+    interval: 86400
+    proxy: DIRECT
+`; }).join(''));
+}
+
+// Fake-IP 过滤 → dns.fake-ip-filter 的列表项；* 等 YAML 特殊字符开头的加引号（*.lan 不加引号会被当成锚点引用）
+function tpl() {
+  const items = lines(st.fake).map(l => {
+    if (l.startsWith('#')) return `    ${l}\n`;
+    if (/\s/.test(l)) throw new Error(`Fake-IP 过滤：「${l}」不能含空格`);
+    // mihomo（v1.19.32 实测）：通配符 * 必须单独占一段（*.a.com、a.*.com 可以，*a.com 不行），写错整份配置加载失败
+    if (!/^(geosite|rule-set):/.test(l) && l.replace(/^\+\./, '').split('.').some(x => x.includes('*') && x !== '*'))
+      throw new Error(`Fake-IP 过滤：「${l}」里的 * 要单独占一段，如 *.a.com`);
+    return `    - ${/^[\w+]/.test(l) ? l : JSON.stringify(l)}\n`;
+  }).join('');
+  return $('tplA').textContent.trimStart().replace('#FAKE#\n', () => items);
+}
+
+function genA() {
+  const subs = lines($('subs').value);
+  if (!subs.length) throw new Error('请先在 ① 填订阅链接');
+  const bad = subs.find(s => !/^https?:\/\/\S+$/.test(s));
+  if (bad) throw new Error('订阅地址必须以 http:// 或 https:// 开头且不含空格：' + bad);
+  // 机场常按 UA 发牌（飞鸟云：clash-verge 拿真节点，mihomo 默认的 clash.meta/v* 只给占位节点）
+  const ua = $('ua').value.trim();
+  if (/[\r\n]/.test(ua)) throw new Error('订阅 User-Agent 不能换行');
+  const hdr = ua ? `    header:\n      User-Agent: [${JSON.stringify(ua)}]\n` : '';
+  const flags = flagRules();
+  const prov = subs.map((u, i) => `  jc${i ? i + 1 : ''}:
+    type: http
+    url: ${JSON.stringify(u)}
+    proxy: DIRECT # 直连拉订阅：不经过「🚀 节点选择」，它的节点正等着这份订阅
+${hdr}    exclude-filter: ${JSON.stringify('(?i)' + INFO.source)} # 机场伪装成节点的流量/到期信息条目，连不上
+    override:
+      proxy-name:
+${flags}
+    interval: 3600
+    health-check:
+      enable: true
+      url: https://www.gstatic.com/generate_204
+      interval: 300
+`).join('');
+
+  const sp = $('withSplit').checked ? splitParts() : { groupsA: '', rules: '' };
+  // 用函数作替换值：订阅地址里的 $ 不会被当成替换模式
+  let text = tpl()
+    .replace('#PROVIDERS#\n', () => prov).replace('#GROUPS#\n', () => sp.groupsA).replace('#RULES#\n', () => sp.rules);
+  // 不拦广告：广告规则和它的误杀白名单 unban 一起去掉
+  if (!$('ads').checked) text = text.replace(/  unban:[\s\S]*?(?=  cncompany:)/, '').replace(/^  - (RULE-SET,unban|GEOSITE,category-ads-all),.*\n/gm, '');
+  text = geoSets(text);
+  return { text, file: $('withSplit').checked ? 'mihomo-full.yaml' : 'mihomo.yaml' };
+}
+
+function runA() {
+  try { const out = genA(); $('outA').value = out.text; $('outBox').hidden = false; $('msgA').textContent = ''; lit3(true); return out; }
+  catch (e) { $('outA').value = ''; $('outBox').hidden = true; $('msgA').textContent = '❌ ' + e.message; lit3(false); }
+}
+$('genA').onclick = () => {
+  const out = runA();
+  if (!out) return;
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([out.text], { type: 'text/yaml' })), download: out.file });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  $('msgA').textContent = `✅ 已下载 ${out.file}，到客户端里导入本地文件`;
+};
+$('copyA').onclick = async () => {
+  if (!runA()) return;
+  try { await navigator.clipboard.writeText($('outA').value); $('msgA').textContent = '✅ 已复制'; }
+  catch { $('msgA').textContent = '复制失败，请手动复制下方内容'; }
+};
+// 方案 B：Gist 里的 4 个文件。规则 / 规则集 / DNS 从方案 A 模板派生，和方案 A 逐字一致
+const GIST_ID = '929e7a3fbea028b470a079d738c8b958', GIST = `https://gist.githubusercontent.com/Isshin-O/${GIST_ID}/raw/`;
+// 模板去掉 proxy-providers（节点由后端写入）和 proxy-groups（后端会丢弃模板里的组，改由 ini 生成）
+const baseB = rules => geoSets(tpl()
+  .replace(/^(#.*\n)+/, '# 由 快速转换.html「分流设置 · 同步到方案 B」从方案 A 模板派生，别直接改\n# 后端原样保留 dns / sniffer / rule-providers / rules（ini 里 enable_rule_generator=false），代理组由 ini 生成\n')
+  .replace('proxy-providers:\n#PROVIDERS#\n\n', '')
+  .replace(/proxy-groups:\n#GROUPS#\n[\s\S]*?\n\n(?=dns:)/, '')
+  .replace('#RULES#\n', () => rules));
+const iniB = (base, groups) => `[custom]
+;由 快速转换.html「分流设置 · 同步到方案 B」生成，别直接改；改分流在页面里改完重新同步
+;规则、规则集、DNS 都在 clash_rule_base（从方案 A 模板派生），这里只管节点过滤和代理组。需 Meta 内核客户端
+clash_rule_base=${GIST}${base}
+;机场伪装成节点的流量/到期信息条目（同方案 A 的 exclude-filter）
+exclude_remarks=(?i)${INFO.source}
+;节点名加国旗（美国02aws → 🇺🇸 美国02aws），面板的地区筛选只认国旗 / 英文代码。用地区表自己的规则：后端自带的会把台湾标成 🇨🇳
+add_emoji=true
+remove_old_emoji=true
+${REGIONS.map(r => `emoji=(?i)(${r.re}),${flagOf(r.code)}`).join('\n')}
+${groups}custom_proxy_group=🚀 节点选择\`select\`[]♻️ 自动选择\`[]DIRECT\`.*
+custom_proxy_group=♻️ 自动选择\`url-test\`.*\`https://www.gstatic.com/generate_204\`300,,50
+;模板里的规则原样输出，不再生成
+enable_rule_generator=false
+`;
+function genB() {
+  const sp = splitParts();
+  return {
+    'nodnsleak.ini': iniB('clash-base.yaml', ''), 'clash-base.yaml': baseB(''),
+    'nodnsleak-full.ini': iniB('clash-base-full.yaml', sp.groupsB), 'clash-base-full.yaml': baseB(sp.rules),
+  };
+}
+// 页面直接调 GitHub API 改 Gist（api.github.com 允许跨域）；令牌只给 Gists 读写，存本浏览器
+const TOKEN = 'gistToken';
+$('token').value = localStorage.getItem(TOKEN) || '';
+$('token').oninput = () => localStorage.setItem(TOKEN, $('token').value.trim());
+// 方案 A 的订阅 User-Agent：机场按 UA 发牌时填这里（没设过默认 clash-verge，清空 = 内核默认）
+const UA = 'subUA';
+$('ua').value = localStorage.getItem(UA) ?? 'clash-verge/v2.4.0';
+$('ua').oninput = () => { localStorage.setItem(UA, $('ua').value.trim()); lit3(false); };
+$('syncB').onclick = busy(async () => {
+  const msg = t => $('msgB').textContent = t, token = $('token').value.trim();
+  if (!token) return msg('请先填 GitHub 令牌');
+  let files;
+  try { files = genB(); } catch (e) { return msg('❌ ' + e.message); }
+  msg('⏳ 正在推送…');
+  try {
+    const res = await fetch('https://api.github.com/gists/' + GIST_ID, { method: 'PATCH',
+      headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ files: Object.fromEntries(Object.entries(files).map(([k, v]) => [k, { content: v }])) }),
+      signal: AbortSignal.timeout(30000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}` + ({ 401: '：令牌无效或已过期，到 GitHub 令牌列表里给 gist-sync-quick-convert 点 Regenerate token', 403: '：令牌没有 Gists 写权限', 404: '：令牌没有 Gists 写权限' }[res.status] || ''));
+    msg('✅ 已同步到 Gist（raw 链接有约 5 分钟缓存，稍后重新生成订阅即可拿到新版）');
+  } catch (e) { msg('❌ 同步失败：' + e.message); }
+});
+const ORIGINAL_INI = 'https://cf.buliang0.cf/clash-rules/nodnsleak.ini';
+// 远程配置三选一，选择和自定义地址记在本浏览器；原版 / 自定义不含分流组，所以禁用「加入分流」
+const CFG = 'configB';
+let cfg;
+try { cfg = JSON.parse(localStorage.getItem(CFG)); } catch {}
+cfg ||= { src: 'own', split: false, custom: '' };
+function applyConfig() {
+  const src = $('configSrc').value, own = src === 'own';
+  $('splitB').disabled = !own;
+  if (!own) $('splitB').checked = false;
+  $('config').readOnly = src !== 'custom';
+  $('config').value = src === 'custom' ? cfg.custom : own ? GIST + ($('splitB').checked ? 'nodnsleak-full.ini' : 'nodnsleak.ini') : ORIGINAL_INI;
+  Object.assign(cfg, { src, split: $('splitB').checked });
+  localStorage.setItem(CFG, JSON.stringify(cfg));
+}
+$('splitB').onchange = $('configSrc').onchange = applyConfig;
+$('config').oninput = () => { cfg.custom = $('config').value.trim(); localStorage.setItem(CFG, JSON.stringify(cfg)); };
+$('configSrc').value = cfg.src;
+if (!$('configSrc').value) $('configSrc').value = 'own';
+$('splitB').checked = cfg.split;
+applyConfig();
+
+renderCards();
+</script>
+<!-- 节点检测：独立的可选模块，自己加工作区切换和检测面板；删掉这一行（或 probe.js）页面照常工作 -->
+<script src="probe.js"></script>
