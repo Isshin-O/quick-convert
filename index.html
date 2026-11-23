@@ -102,7 +102,7 @@
   :root { interpolate-size: allow-keywords; }
   #split::details-content { height: 0; overflow: clip; overflow-clip-margin: 6px; transition: height .25s ease, content-visibility .25s allow-discrete; }
   #split[open]::details-content { height: auto; }
-  @media (prefers-reduced-motion: reduce) { #split::details-content, select::picker-icon, ::picker(select), .title::before, .card::after { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { #split::details-content, select::picker-icon, ::picker(select), .title::before, .card::after, .sub-tag { transition: none; } }
   /* 方案 A / B：分段切换 */
   /* 按钮可伸长：一行放得下时不变；窄屏折成两行时各自铺满，不会一长一短挂着 */
   .seg { margin: 0; padding: 3px; border: 0; border-radius: 6px; background: #e1e6ea; box-shadow: inset 0 1px 2px rgba(30, 35, 41, .08); }
@@ -114,6 +114,24 @@
   .report p { margin: 4px 0; }
   .hit { display: block; margin-top: 4px; word-break: break-all; }
   small { color: var(--muted); }
+  /* 方案 A 订阅逐条设置：左端口编号 + 域名，右拉取方式 + User-Agent */
+  .sub-head { margin: 16px 0 6px; font-weight: 600; }
+  .sub-head > .hint { margin-bottom: 6px; }
+  .sub-head code { white-space: nowrap; }
+  .sub-rows { display: grid; gap: 6px; }
+  .sub-empty { padding: 10px 12px; border: 1px dashed var(--line); border-radius: 4px; background: var(--soft); font-size: 13px; color: var(--muted); }
+  .sub-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 10px; align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--soft); }
+  .sub-id { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .sub-tag { flex: 0 0 auto; min-width: 2.4em; padding: 3px 6px; border: 1px solid var(--line); border-radius: 3px; background: var(--plate); text-align: center; font: 600 12px/1.2 var(--dial); color: var(--muted); transition: border-color .15s, color .15s, background-color .15s; }
+  .sub-row[data-proxy] .sub-tag { border-color: var(--green); color: var(--green); background: #fff; }
+  .sub-host { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 13px/1.35 var(--mono); color: var(--fg); }
+  .sub-ctl { display: grid; grid-template-columns: 94px 235px; gap: 6px; align-items: center; }
+  .sub-ctl select, .sub-ua-custom { padding: 5px 8px; font-size: 13px; line-height: 1.4; }
+  .sub-ua-custom { grid-column: 1 / -1; font-family: var(--mono); }
+  .sub-note { margin: 8px 0 0; }
+  .sub-note:empty { display: none; }
+  .sub-note.warn { color: #9a6700; }
+  @media (max-width: 620px) { .sub-row { grid-template-columns: 1fr; } .sub-ctl { grid-template-columns: 94px minmax(0, 1fr); } }
 </style>
 
 <header>
@@ -174,14 +192,9 @@
     <p class="hint">每个订阅成为一个 proxy-provider（jc、jc2…），由 mihomo 内核自己拉取解析。下载后在客户端「导入本地文件」；换订阅就回来重新生成。</p>
     <label class="inline"><input type="checkbox" id="withSplit" checked> 加入分流设置里的分流 <small>（勾选 = mihomo-full.yaml，不勾 = mihomo.yaml）</small></label>
     <label class="inline"><input type="checkbox" id="ads" checked> 广告拦截 <small>（category-ads-all；内存紧的路由器可不勾）</small></label>
-    <label for="ua">订阅 User-Agent <small class="hint">机场常按 UA 决定给不给真节点：内核默认发 <code>clash.meta/v*</code>，有的机场（如飞鸟云）只回 3 条 <code>127.0.0.1</code> 占位节点。下拉里是实测拿得到真节点的几个，也可以自己填；<b>默认已填 clash-verge/v2.4.0，清空 = 用内核默认</b></small></label>
-    <input id="ua" list="uaList" autocomplete="off" placeholder="留空 = 内核默认">
-    <datalist id="uaList">
-      <option value="clash-verge/v2.4.0"></option>
-      <option value="ClashMetaForAndroid/2.11.1"></option>
-      <option value="mihomo/1.19.32"></option>
-      <option value="clash.meta"></option>
-    </datalist>
+    <div class="sub-head">订阅设置 <small class="hint">按 ① 里的订阅逐条设拉取方式和 User-Agent（按域名记在本浏览器，不保存链接里的 token）。默认直连、UA <code>clash-verge/v2.4.0</code>（部分机场按 UA 发牌，也可选内核默认或自定义）</small></div>
+    <div id="subRows" class="sub-rows"></div>
+    <p id="subModeHint" class="hint sub-note" role="status"></p>
     <div class="row"><button id="genA" class="primary">生成并下载</button><button id="copyA">复制配置</button><span id="msgA" role="status"></span></div>
     <div id="outBox" hidden>
       <label for="outA">生成的配置</label>
@@ -277,7 +290,7 @@
 # 内核解析不了某机场         → 订阅框里填 sub.v1.mk 转换后的链接，末尾加 &list=true（方案 A′）
 # 彻底退回两步走             → 客户端里切回旧的 sub.v1.mk 订阅配置（方案 B，别删）
 #
-# 只有 3 个节点、server 全是 127.0.0.1 → 机场按 UA 发牌，页面填「订阅 User-Agent」= clash-verge/v2.4.0 重新生成
+# 只有 3 个节点、server 全是 127.0.0.1 → 机场按 UA 发牌，页面里对应订阅的 User-Agent 填 clash-verge/v2.4.0 重新生成
 # 改了 UA / token 不会立刻生效：内核读 provider 缓存，等 interval 3600s，或手动刷：
 #   OpenClash   curl -X PUT -H "Authorization: Bearer <面板密钥>" http://127.0.0.1:9090/providers/proxies/jc
 #   Clash Party 删 <数据目录>/work/proxies/<订阅 URL 的 md5>，或在代理页对 jc 点更新
@@ -326,6 +339,7 @@ proxy-groups:
     url: https://www.gstatic.com/generate_204
     interval: 300
     tolerance: 50
+#SUBGROUPS#
 
 dns:
   enable: true
@@ -928,7 +942,7 @@ function wire() {
   $('subCount').textContent = n ? `${n} 条` : '';
 }
 const lit3 = ok => $('gen').toggleAttribute('data-ready', ok);
-$('subs').addEventListener('input', () => { lit3(false); wire(); });
+$('subs').addEventListener('input', () => { lit3(false); wire(); renderSubRows(); });
 
 // 每个分流组 = 一个标签 + 一个面板 gp-<i>；sel 指定重绘后选中哪个面板，缺省保持当前
 function renderCards(sel) {
@@ -1039,11 +1053,106 @@ function groupRule(line, name, where) {
 
 const ruleLines = (text, toRule) => lines(text).map(l => l.startsWith('#') ? `  ${l}\n` : `  - ${toRule(l.replace(/^-\s*/, ''))}\n`).join('');
 
+// 方案 A 逐条订阅设置：按域名存 localStorage（不存完整 URL / token），页内按完整 URL 映射（改行序不乱）
+// UA 用 select + 自定义输入框（不用 datalist：已有默认值时浏览器按已填值过滤，展开只剩 1 项）
+const UA = 'subUA', SUB_OPTS = 'subOpts', SUB_UPD = '🔄 订阅更新', SUB_DIR = '🔄 直连订阅池', UA_CUSTOM = '__custom__';
+const UA_OPTS = [
+  ['clash-verge/v2.4.0', 'clash-verge/v2.4.0'],
+  ['ClashMetaForAndroid/2.11.1', 'ClashMetaForAndroid/2.11.1'],
+  ['mihomo/1.19.32', 'mihomo/1.19.32'],
+  ['clash.meta', 'clash.meta'],
+  ['', '内核默认（不设 UA）'],
+  [UA_CUSTOM, '自定义…'],
+];
+const UA_PRESETS = new Set(UA_OPTS.map(([v]) => v).filter(v => v !== UA_CUSTOM));
+let subSaved;
+try { subSaved = JSON.parse(localStorage.getItem(SUB_OPTS)); } catch {}
+if (!subSaved || typeof subSaved !== 'object' || Array.isArray(subSaved)) subSaved = {};
+const subMem = new Map();
+const defaultUA = () => localStorage.getItem(UA) ?? 'clash-verge/v2.4.0';
+const hostOf = u => { try { return new URL(u).hostname.toLowerCase(); } catch { return ''; } };
+function optOf(u) {
+  if (subMem.has(u)) return subMem.get(u);
+  const h = hostOf(u), s = h && subSaved[h];
+  const opt = { proxy: Boolean(s?.proxy), ua: typeof s?.ua === 'string' ? s.ua : defaultUA() };
+  subMem.set(u, opt);
+  return opt;
+}
+function saveOpt(u, opt) {
+  subMem.set(u, opt);
+  const h = hostOf(u);
+  if (h) { subSaved[h] = { proxy: opt.proxy, ua: opt.ua }; localStorage.setItem(SUB_OPTS, JSON.stringify(subSaved)); }
+}
+function updateSubHint() {
+  const subs = lines($('subs').value), hint = $('subModeHint');
+  const items = subs.map((u, i) => ({ name: `jc${i ? i + 1 : ''}`, proxy: optOf(u).proxy }));
+  const dir = items.filter(x => !x.proxy).map(x => x.name), prx = items.filter(x => x.proxy).map(x => x.name);
+  hint.classList.toggle('warn', prx.length > 0 && dir.length === 0);
+  if (!prx.length) hint.textContent = '';
+  else if (dir.length) hint.textContent = `走代理的订阅（${prx.join('、')}）优先借直连订阅（${dir.join('、')}）的节点更新；直连订阅全挂时自动退回「♻️ 自动选择」（配置内自动附加隐藏组，客户端面板不可见）。`;
+  else hint.textContent = '⚠️ 没有「直连」订阅兜底，走代理订阅将退回使用「♻️ 自动选择」：首次导入且本地无缓存时会超时失败（已有缓存或先在可直连网络导入一次则可用）。';
+}
+function renderSubRows() {
+  const subs = lines($('subs').value), box = $('subRows');
+  if (!subs.length) {
+    box.replaceChildren(Object.assign(document.createElement('div'), {
+      className: 'sub-empty', textContent: '在 ① 填入订阅链接后，这里会列出每条订阅，可分别设置直连 / 走代理和 User-Agent。'
+    }));
+    return updateSubHint();
+  }
+  const counts = {};
+  subs.forEach(u => { const h = hostOf(u); if (h) counts[h] = (counts[h] || 0) + 1; });
+  const rows = subs.map((u, i) => {
+    const name = `jc${i ? i + 1 : ''}`, opt = optOf(u), h = hostOf(u);
+    const label = h ? (counts[h] > 1 ? `${h} (…${u.slice(-4)})` : h) : u;
+    const row = document.createElement('div');
+    row.className = 'sub-row';
+    row.toggleAttribute('data-proxy', opt.proxy);
+    const id = Object.assign(document.createElement('div'), { className: 'sub-id' });
+    id.append(
+      Object.assign(document.createElement('span'), { className: 'sub-tag', textContent: name }),
+      Object.assign(document.createElement('span'), { className: 'sub-host', textContent: label, title: h || '' })
+    );
+    const ctl = Object.assign(document.createElement('div'), { className: 'sub-ctl' });
+    const sel = Object.assign(document.createElement('select'), { className: 'sub-proxy' });
+    sel.setAttribute('aria-label', `${name} 拉取方式`);
+    sel.append(new Option('直连', 'direct'), new Option('走代理', 'proxy'));
+    sel.value = opt.proxy ? 'proxy' : 'direct';
+    sel.onchange = () => {
+      opt.proxy = sel.value === 'proxy';
+      row.toggleAttribute('data-proxy', opt.proxy);
+      saveOpt(u, opt); lit3(false); updateSubHint();
+    };
+    const uaSel = Object.assign(document.createElement('select'), { className: 'sub-ua' });
+    uaSel.setAttribute('aria-label', `${name} User-Agent`);
+    UA_OPTS.forEach(([v, t]) => uaSel.append(new Option(t, v)));
+    const isCustom = !UA_PRESETS.has(opt.ua);
+    uaSel.value = isCustom ? UA_CUSTOM : opt.ua;
+    const uaInp = Object.assign(document.createElement('input'), {
+      className: 'sub-ua-custom', value: opt.ua, hidden: !isCustom, autocomplete: 'off', placeholder: '输入自定义 User-Agent（留空 = 内核默认）'
+    });
+    uaInp.setAttribute('aria-label', `${name} 自定义 User-Agent`);
+    uaSel.onchange = () => {
+      const custom = uaSel.value === UA_CUSTOM;
+      uaInp.hidden = !custom;
+      if (custom) { uaInp.value = opt.ua; uaInp.focus?.(); uaInp.select?.(); }
+      else { opt.ua = uaSel.value; saveOpt(u, opt); }
+      lit3(false);
+    };
+    uaInp.oninput = () => { opt.ua = uaInp.value.trim(); saveOpt(u, opt); lit3(false); };
+    ctl.append(sel, uaSel);
+    row.append(id, ctl, uaInp);
+    return row;
+  });
+  box.replaceChildren(...rows);
+  updateSubHint();
+}
+
 // 分流设置 → 方案 A 的代理组（yaml）、方案 B 的代理组（ini）、两边共用的规则（yaml）
 function splitParts() {
   let groupsA = '', groupsB = '', rules = '', groupsRA = '', groupsRB = ''; // groupsR*：地区子组，排在所有分流组后面
   const shared = new Set();
-  const names = new Set(['🚀 节点选择', '♻️ 自动选择', 'DIRECT', 'REJECT', 'REJECT-DROP', 'PASS']);
+  const names = new Set(['🚀 节点选择', '♻️ 自动选择', SUB_UPD, SUB_DIR, 'DIRECT', 'REJECT', 'REJECT-DROP', 'PASS']);
   const url = 'https://www.gstatic.com/generate_204';
   st.groups.forEach((g, i) => {
     const name = g.name.trim(), kw = kwOf(g), test = g.type === 'url-test', where = `第 ${i + 1} 组「${name}」`;
@@ -1127,15 +1236,26 @@ function genA() {
   if (!subs.length) throw new Error('请先在 ① 填订阅链接');
   const bad = subs.find(s => !/^https?:\/\/\S+$/.test(s));
   if (bad) throw new Error('订阅地址必须以 http:// 或 https:// 开头且不含空格：' + bad);
-  // 机场常按 UA 发牌（飞鸟云：clash-verge 拿真节点，mihomo 默认的 clash.meta/v* 只给占位节点）
-  const ua = $('ua').value.trim();
-  if (/[\r\n]/.test(ua)) throw new Error('订阅 User-Agent 不能换行');
-  const hdr = ua ? `    header:\n      User-Agent: [${JSON.stringify(ua)}]\n` : '';
+  // 每条订阅单独指定拉取路径与 User-Agent（机场常按 UA 发牌，且部分机场订阅直连不通需借代理更新）
+  const items = subs.map((u, i) => {
+    const name = `jc${i ? i + 1 : ''}`, opt = optOf(u), ua = opt.ua.trim();
+    if (/[\r\n]/.test(ua)) throw new Error(`${name} 的 User-Agent 不能换行`);
+    return { name, u, proxy: !!opt.proxy, ua };
+  });
+  const directNames = items.filter(x => !x.proxy).map(x => x.name);
+  const hasProxy = items.some(x => x.proxy);
+  const needSubPool = hasProxy && directNames.length > 0;
+  const proxyTarget = needSubPool ? SUB_UPD : '♻️ 自动选择';
   const flags = flagRules();
-  const prov = subs.map((u, i) => `  jc${i ? i + 1 : ''}:
+  const prov = items.map(({ name, u, proxy, ua }) => {
+    const hdr = ua ? `    header:\n      User-Agent: [${JSON.stringify(ua)}]\n` : '';
+    const proxyLine = proxy
+      ? `    proxy: ${JSON.stringify(proxyTarget)} # 经代理拉订阅：${needSubPool ? '优先借直连订阅节点，直连订阅全挂时自动退回「♻️ 自动选择」' : '无直连订阅兜底，退回经「♻️ 自动选择」（首次无缓存可能超时）'}`
+      : `    proxy: DIRECT # 直连拉订阅：不经过「🚀 节点选择」，它的节点正等着这份订阅`;
+    return `  ${name}:
     type: http
     url: ${JSON.stringify(u)}
-    proxy: DIRECT # 直连拉订阅：不经过「🚀 节点选择」，它的节点正等着这份订阅
+${proxyLine}
 ${hdr}    exclude-filter: ${JSON.stringify('(?i)' + INFO.source)} # 机场伪装成节点的流量/到期信息条目，连不上
     override:
       proxy-name:
@@ -1145,12 +1265,34 @@ ${flags}
       enable: true
       url: https://www.gstatic.com/generate_204
       interval: 300
-`).join('');
+`;
+  }).join('');
+  // 既有直连又有走代理时，后台附加两个隐藏组：优先用直连订阅池，直连机场全挂时自动退回「♻️ 自动选择」
+  const subGroups = needSubPool ? [
+    '  # 供「走代理」订阅更新使用（面板不可见）：优先借直连订阅节点，直连订阅全挂时自动退回「♻️ 自动选择」',
+    `  - name: ${JSON.stringify(SUB_UPD)}`,
+    '    type: fallback',
+    '    hidden: true',
+    '    lazy: false',
+    `    proxies: [${JSON.stringify(SUB_DIR)}, "♻️ 自动选择"]`,
+    '    url: https://www.gstatic.com/generate_204',
+    '    interval: 300',
+    `  - name: ${JSON.stringify(SUB_DIR)}`,
+    '    type: url-test',
+    '    hidden: true',
+    `    use: [${directNames.join(', ')}]`,
+    '    url: https://www.gstatic.com/generate_204',
+    '    interval: 300',
+    '    tolerance: 50',
+  ].join('\n') + '\n' : '';
 
   const sp = $('withSplit').checked ? splitParts() : { groupsA: '', rules: '' };
   // 用函数作替换值：订阅地址里的 $ 不会被当成替换模式
   let text = tpl()
-    .replace('#PROVIDERS#\n', () => prov).replace('#GROUPS#\n', () => sp.groupsA).replace('#RULES#\n', () => sp.rules);
+    .replace('#PROVIDERS#\n', () => prov)
+    .replace('#GROUPS#\n', () => sp.groupsA)
+    .replace('#SUBGROUPS#\n', () => subGroups)
+    .replace('#RULES#\n', () => sp.rules);
   // 不拦广告：广告规则和它的误杀白名单 unban 一起去掉
   if (!$('ads').checked) text = text.replace(/  unban:[\s\S]*?(?=  cncompany:)/, '').replace(/^  - (RULE-SET,unban|GEOSITE,category-ads-all),.*\n/gm, '');
   text = geoSets(text);
@@ -1208,10 +1350,6 @@ function genB() {
 const TOKEN = 'gistToken';
 $('token').value = localStorage.getItem(TOKEN) || '';
 $('token').oninput = () => localStorage.setItem(TOKEN, $('token').value.trim());
-// 方案 A 的订阅 User-Agent：机场按 UA 发牌时填这里（没设过默认 clash-verge，清空 = 内核默认）
-const UA = 'subUA';
-$('ua').value = localStorage.getItem(UA) ?? 'clash-verge/v2.4.0';
-$('ua').oninput = () => { localStorage.setItem(UA, $('ua').value.trim()); lit3(false); };
 $('syncB').onclick = busy(async () => {
   const msg = t => $('msgB').textContent = t, token = $('token').value.trim();
   if (!token) return msg('请先填 GitHub 令牌');
@@ -1250,6 +1388,7 @@ $('splitB').checked = cfg.split;
 applyConfig();
 
 renderCards();
+renderSubRows();
 </script>
 <!-- 节点检测：独立的可选模块，自己加工作区切换和检测面板；删掉这一行（或 probe.js）页面照常工作 -->
 <script src="probe.js"></script>
