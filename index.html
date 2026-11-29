@@ -398,7 +398,7 @@ function buildUrl({ subs, target, backend, config }) {
 }
 
 // 机场常把流量/到期信息伪装成节点，它们连不上，不算可用节点
-const INFO = /剩余|到期|过期|流量|官网|重置|套餐|expire|traffic/i;
+const INFO = /剩余|到期|过期|流量|官网|重置|套餐|电报|失联|expire|traffic/i;
 const b64 = s => new TextDecoder().decode(Uint8Array.from(atob(s.trim().replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)));
 const unq = s => s.trim().replace(/^(["'])(.*)\1$/, '$2');
 const dec = s => { try { return decodeURIComponent(s); } catch { return s; } };
