@@ -143,6 +143,8 @@
 <section class="card">
   <label for="subs" class="title" data-step="1">订阅链接 <small>多个每行一个，会合并成一个订阅；方案 A、B 共用</small><b id="subCount" class="count"></b></label>
   <textarea id="subs" rows="4" placeholder="https://…"></textarea>
+  <label for="zj">自建节点 <small class="hint">仅方案 A，写进配置的 inline 节点 zj（不用拉订阅，开机即用，也给「走代理」的订阅当更新通道）。每行一条 vless:// 或 hysteria2:// 链接，或整段粘 mihomo 的 proxies:。含密码，不保存，刷新后要重新粘</small></label>
+  <textarea id="zj" rows="3" placeholder="vless://…  /  hysteria2://…" autocomplete="off" spellcheck="false"></textarea>
 </section>
 
 <details id="split" class="card">
@@ -935,14 +937,61 @@ const splitSum = () => $('splitSum').textContent = st.groups.map(g => g.name.tri
 
 // 配线架的灯只表示真实状态：① 填了订阅；② 有分流组；③ 最近一次生成 / 检查成功（改订阅后熄灭）。填了订阅，信号就沿线缆流到 ③
 function wire() {
-  const n = lines($('subs').value).length;
-  $('subs').closest('.card').toggleAttribute('data-ready', n > 0);
+  const n = lines($('subs').value).length, ok = n > 0 || $('zj').value.trim() !== '';
+  $('subs').closest('.card').toggleAttribute('data-ready', ok);
   $('split').toggleAttribute('data-ready', st.groups.length > 0);
-  for (const c of [$('subs').closest('.card'), $('split')]) c.toggleAttribute('data-flow', n > 0);
+  for (const c of [$('subs').closest('.card'), $('split')]) c.toggleAttribute('data-flow', ok);
   $('subCount').textContent = n ? `${n} 条` : '';
 }
 const lit3 = ok => $('gen').toggleAttribute('data-ready', ok);
 $('subs').addEventListener('input', () => { lit3(false); wire(); renderSubRows(); });
+$('zj').addEventListener('input', () => { lit3(false); wire(); updateSubHint(); });
+
+// 自建节点 → mihomo 节点对象（JSON 即合法 YAML flow，免转义）。分享链接只认 vless / hysteria2，其他协议粘 proxies: YAML
+function zjLink(l, i) {
+  const where = `自建节点第 ${i + 1} 行`;
+  let u;
+  try { u = new URL(l); } catch { throw new Error(`${where}：不是合法链接`); }
+  const q = k => u.searchParams.get(k) || '', type = u.protocol.slice(0, -1);
+  if (!['vless', 'hysteria2', 'hy2'].includes(type)) throw new Error(`${where}：${type}:// 不支持，只认 vless:// 和 hysteria2://，其他协议请粘 proxies: YAML`);
+  const server = u.hostname.replace(/^\[(.*)\]$/, '$1'), port = +u.port;
+  if (!server || !port) throw new Error(`${where}：缺服务器地址或端口`);
+  const base = { name: dec(u.hash.slice(1)) || `自建 ${type} ${i + 1}`, server, port, udp: true };
+  if (type === 'vless') {
+    const net = q('type') || 'tcp', sec = q('security');
+    if (!['tcp', 'ws', 'grpc'].includes(net)) throw new Error(`${where}：传输方式 ${net} 不支持，请粘 YAML`);
+    return { ...base, type, uuid: dec(u.username), network: net,
+      ...(sec && sec !== 'none' ? { tls: true, servername: q('sni') || undefined, 'client-fingerprint': q('fp') || 'chrome' } : {}),
+      ...(q('flow') ? { flow: q('flow') } : {}),
+      ...(sec === 'reality' ? { 'reality-opts': { 'public-key': q('pbk'), 'short-id': q('sid') } } : {}),
+      ...(q('allowInsecure') === '1' || q('insecure') === '1' ? { 'skip-cert-verify': true } : {}),
+      ...(net === 'ws' ? { 'ws-opts': { path: q('path') || '/', ...(q('host') ? { headers: { Host: q('host') } } : {}) } } : {}),
+      ...(net === 'grpc' ? { 'grpc-opts': { 'grpc-service-name': q('serviceName') } } : {}) };
+  }
+  { // 余下只有 hysteria2 / hy2
+    const pin = q('pinSHA256').replace(/:/g, '').toLowerCase();
+    return { ...base, type: 'hysteria2', password: dec(u.username + (u.password ? ':' + u.password : '')),
+      ...(q('sni') ? { sni: q('sni') } : {}),
+      ...(pin ? { fingerprint: pin } : q('insecure') === '1' ? { 'skip-cert-verify': true } : {}),
+      ...(q('obfs') ? { obfs: q('obfs'), 'obfs-password': q('obfs-password') } : {}) };
+  }
+}
+// 返回 { yaml: payload 列表（6 空格缩进）, names }；YAML 原样搬进 payload，只重排缩进
+function zjNodes() {
+  const text = $('zj').value.replace(/\t/g, '  ');
+  if (!text.trim()) return { yaml: '', names: [] };
+  if (/^proxies\s*:/m.test(text)) {
+    // 整份配置也认：只取 proxies: 到下一个顶层键之间
+    const after = text.slice(text.search(/^proxies\s*:/m)).split('\n').slice(1), end = after.findIndex(l => /^\S/.test(l));
+    const body = (end < 0 ? after : after.slice(0, end)).filter(l => l.trim() && !/^\s*#/.test(l));
+    const ind = Math.min(...body.filter(l => /^\s*- /.test(l)).map(l => l.search(/\S/)));
+    if (!isFinite(ind)) throw new Error('自建节点：proxies: 下面没有节点');
+    const names = parse('proxies:\n' + body.join('\n')).nodes.map(n => n.name);
+    return { yaml: body.map(l => '      ' + l.slice(Math.min(ind, l.search(/\S/)))).join('\n') + '\n', names };
+  }
+  const list = lines(text).map(zjLink);
+  return { yaml: list.map(p => `      - ${JSON.stringify(p)}\n`).join(''), names: list.map(p => p.name) };
+}
 
 // 每个分流组 = 一个标签 + 一个面板 gp-<i>；sel 指定重绘后选中哪个面板，缺省保持当前
 function renderCards(sel) {
@@ -1086,7 +1135,7 @@ function saveOpt(u, opt) {
 function updateSubHint() {
   const subs = lines($('subs').value), hint = $('subModeHint');
   const items = subs.map((u, i) => ({ name: `jc${i ? i + 1 : ''}`, proxy: optOf(u).proxy }));
-  const dir = items.filter(x => !x.proxy).map(x => x.name), prx = items.filter(x => x.proxy).map(x => x.name);
+  const dir = [...($('zj').value.trim() ? ['zj（自建）'] : []), ...items.filter(x => !x.proxy).map(x => x.name)], prx = items.filter(x => x.proxy).map(x => x.name);
   hint.classList.toggle('warn', prx.length > 0 && dir.length === 0);
   if (!prx.length) hint.textContent = '';
   else if (dir.length) hint.textContent = `走代理的订阅（${prx.join('、')}）优先借直连订阅（${dir.join('、')}）的节点更新；直连订阅全挂时自动退回「♻️ 自动选择」（配置内自动附加隐藏组，客户端面板不可见）。`;
@@ -1232,8 +1281,8 @@ function tpl() {
 }
 
 function genA() {
-  const subs = lines($('subs').value);
-  if (!subs.length) throw new Error('请先在 ① 填订阅链接');
+  const subs = lines($('subs').value), zj = zjNodes();
+  if (!subs.length && !zj.names.length) throw new Error('请先在 ① 填订阅链接或自建节点');
   const bad = subs.find(s => !/^https?:\/\/\S+$/.test(s));
   if (bad) throw new Error('订阅地址必须以 http:// 或 https:// 开头且不含空格：' + bad);
   // 每条订阅单独指定拉取路径与 User-Agent（机场常按 UA 发牌，且部分机场订阅直连不通需借代理更新）
@@ -1242,7 +1291,8 @@ function genA() {
     if (/[\r\n]/.test(ua)) throw new Error(`${name} 的 User-Agent 不能换行`);
     return { name, u, proxy: !!opt.proxy, ua };
   });
-  const directNames = items.filter(x => !x.proxy).map(x => x.name);
+  // 自建节点 zj 不用拉取、开机即用，和直连订阅一起进「🔄 直连订阅池」，给走代理的订阅当更新通道
+  const directNames = [...(zj.names.length ? ['zj'] : []), ...items.filter(x => !x.proxy).map(x => x.name)];
   const hasProxy = items.some(x => x.proxy);
   const needSubPool = hasProxy && directNames.length > 0;
   const proxyTarget = needSubPool ? SUB_UPD : '♻️ 自动选择';
@@ -1250,7 +1300,7 @@ function genA() {
   const prov = items.map(({ name, u, proxy, ua }) => {
     const hdr = ua ? `    header:\n      User-Agent: [${JSON.stringify(ua)}]\n` : '';
     const proxyLine = proxy
-      ? `    proxy: ${JSON.stringify(proxyTarget)} # 经代理拉订阅：${needSubPool ? '优先借直连订阅节点，直连订阅全挂时自动退回「♻️ 自动选择」' : '无直连订阅兜底，退回经「♻️ 自动选择」（首次无缓存可能超时）'}`
+      ? `    proxy: ${JSON.stringify(proxyTarget)} # 经代理拉订阅：${needSubPool ? '优先借直连订阅 / 自建节点，全挂时自动退回「♻️ 自动选择」' : '无直连订阅兜底，退回经「♻️ 自动选择」（首次无缓存可能超时）'}`
       : `    proxy: DIRECT # 直连拉订阅：不经过「🚀 节点选择」，它的节点正等着这份订阅`;
     return `  ${name}:
     type: http
@@ -1267,9 +1317,17 @@ ${flags}
       interval: 300
 `;
   }).join('');
+  const provZj = zj.names.length ? `  zj: # 自建节点，直接写在配置里
+    type: inline
+    payload:
+${zj.yaml}    health-check:
+      enable: true
+      url: https://www.gstatic.com/generate_204
+      interval: 300
+` : '';
   // 既有直连又有走代理时，后台附加两个隐藏组：优先用直连订阅池，直连机场全挂时自动退回「♻️ 自动选择」
   const subGroups = needSubPool ? [
-    '  # 供「走代理」订阅更新使用（面板不可见）：优先借直连订阅节点，直连订阅全挂时自动退回「♻️ 自动选择」',
+    '  # 供「走代理」订阅更新使用（面板不可见）：优先借直连订阅 / 自建节点，全挂时自动退回「♻️ 自动选择」',
     `  - name: ${JSON.stringify(SUB_UPD)}`,
     '    type: fallback',
     '    hidden: true',
@@ -1289,7 +1347,7 @@ ${flags}
   const sp = $('withSplit').checked ? splitParts() : { groupsA: '', rules: '' };
   // 用函数作替换值：订阅地址里的 $ 不会被当成替换模式
   let text = tpl()
-    .replace('#PROVIDERS#\n', () => prov)
+    .replace('#PROVIDERS#\n', () => provZj + prov)
     .replace('#GROUPS#\n', () => sp.groupsA)
     .replace('#SUBGROUPS#\n', () => subGroups)
     .replace('#RULES#\n', () => sp.rules);
