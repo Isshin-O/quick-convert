@@ -853,7 +853,7 @@ const save = () => localStorage.setItem(KEY, JSON.stringify(st));
 const keepNodes = n => { nodes = n; localStorage.setItem(NODES, JSON.stringify(n)); };
 const kwOf = g => g.kw.trim().replace(/^\(\?i\)/, '');
 
-// 地区：代码[,别名] 中文名 匹配词。写进配置的正则 = 国旗 | 匹配词 | 两边不是字母的代码（US 不会匹配 RUS）；mihomo（RE2）没有零宽断言
+// 地区：代码[,别名] 中文名 匹配词。写进配置的正则 re = 国旗 | 匹配词 | 地区代码（判定见 codeRe）
 const flagOf = c => String.fromCodePoint(...[...c].map(x => x.charCodeAt(0) + 0x1F1A5));
 const REGIONS = `HK 香港 香港|Hong ?Kong
 TW 台湾 台湾|台北|新北|Taiwan
@@ -878,20 +878,37 @@ PH 菲律宾 菲律宾|Philippines
 AR 阿根廷 阿根廷|Argentina
 BR 巴西 巴西|Brazil`.split('\n').map(l => {
   const [c, label, ...w] = l.split(' '), codes = c.split(','), words = w.join(' ');
-  return { code: codes[0], codes, label, words, re: `${flagOf(codes[0])}|${words}|(^|[^A-Za-z])(${codes.join('|')})([^A-Za-z]|$)` };
+  return { code: codes[0], codes, label, words };
 });
+// 名字里任意位置的地区代码。独立成段的（-tw-）直接算；贴着数字的（HK01、01US）只在没有国旗、也没有别的独立代码时才算，
+// 否则节点名里的随机串会误判（net-…-tw-01-1de3 不是德国）。DE / CA 全由十六进制字母组成，再加一条：有别的地区名时也不算
+const FLAG = '[🇦-🇿]{2}', seg = c => `(?:^|[^A-Za-z0-9])(?:${c})(?:[^A-Za-z0-9]|$)`;
+const ANY_CODE = REGIONS.flatMap(r => r.codes).join('|'), ANY_WORD = REGIONS.map(r => r.words).join('|');
+const codeRe = codes => {
+  const c = codes.join('|'), hex = codes.every(x => /^[A-F]+$/.test(x));
+  return `^.*${seg(c)}|^(?!.*${FLAG}|.*${seg(ANY_CODE)}${hex ? `|.*(?:${ANY_WORD})` : ''})(?:.*[^A-Za-z])?(?:${c})(?:[^A-Za-z]|$)`;
+};
+for (const r of REGIONS) r.re = `${flagOf(r.code)}|${r.words}|${codeRe(r.codes)}`;
 // 节点名加国旗（方案 A 的 provider override）：面板的地区筛选只认国旗 / 英文代码，机场给纯中文名（美国01）就全掉进「其他」。
-// 只认行首：已经带国旗的名字不会再加一次；代码后面不能紧跟字母（IN 不会吃掉 Indonesia）
-const flagRules = () => REGIONS.map(r => {
-  // 表里第一列本来就是地区名，别在正则里重复一遍（印度那条带分组|，不能按 | 拆，只能整体判断）
-  const words = r.words.includes(r.label) ? r.words : `${r.label}|${r.words}`;
-  return `        - pattern: ${JSON.stringify(`(?i)^(?:${words})|^(?:${r.codes.join('|')})(?![A-Za-z])`)}\n` +
-         `          target: ${JSON.stringify(`${flagOf(r.code)} $0`)}`;
-}).join('\n');
+// mihomo 按顺序逐条替换，三批：① net-<标识>-<代码>-<序号>-<后缀>（mitce）→ 国旗 地区 mitce 序号-后缀；② 地区在开头；③ 地区在中间。
+// 开头的优先于中间的（US 香港中转 → 美国）；带了国旗就不再加，所以前一批改过的名字后面不会再动。代码后面不能紧跟字母（IN 不会吃掉 Indonesia）
+const flagRules = () => {
+  const rule = (pattern, target) => `        - pattern: ${JSON.stringify('(?i)' + pattern)}\n          target: ${JSON.stringify(target)}`;
+  const none = `^(?!.*${FLAG})`;
+  return [
+    ...REGIONS.map(r => rule(`^net-[^-]+-(?:${r.codes.join('|')})-(?=[0-9]+-)`, `${flagOf(r.code)} ${r.label} mitce `)),
+    ...REGIONS.map(r => {
+      // 表里第一列本来就是地区名，别在正则里重复一遍（印度那条带分组|，不能按 | 拆，只能整体判断）
+      const words = r.words.includes(r.label) ? r.words : `${r.label}|${r.words}`;
+      return rule(`${none}(?:(?:${words})|(?:${r.codes.join('|')})(?![A-Za-z]))`, `${flagOf(r.code)} $0`);
+    }),
+    ...REGIONS.map(r => rule(`${none}(?=.*(?:${r.words})|${codeRe(r.codes)})`, `${flagOf(r.code)} `)),
+  ].join('\n');
+};
 // 节点名有国旗就按国旗认（表里没有的国家也能认，按国旗本身分组），没有再按匹配词认
 function regionOf(n) {
   const f = n.match(/[\u{1F1E6}-\u{1F1FF}]{2}/u)?.[0], code = f && String.fromCharCode(...[...f].map(x => x.codePointAt(0) - 0x1F1A5));
-  return REGIONS.find(r => code ? r.code === code : new RegExp(r.re, 'i').test(n)) || (code ? { code, label: code, re: f } : null);
+  return REGIONS.find(r => code ? r.code === code : new RegExp(r.re, 'iu').test(n)) || (code ? { code, label: code, re: f } : null);
 }
 // 本组关键词匹配到的节点里，节点数 ≥ 2 的地区，按节点数取前 4 个；不到 2 个地区就不拆。子组按地区跨组共用
 function regionsOf(g, where) {
@@ -929,7 +946,7 @@ function hit(card, g) {
   try { re = new RegExp(kwOf(g), 'i'); } catch { return el.textContent = '❌ 关键词不是合法正则'; }
   const m = nodes.filter(n => re.test(n)), rs = g.type === 'both' && g.region && regionsFor(g, '');
   el.textContent = `${m.length ? '✅' : '⚠️'} 匹配 ${m.length} / ${nodes.length} 个：${m.join('、') || '无（这组只剩 DIRECT 或为空）'}` +
-    (rs ? `　地区子组：${rs.map(r => `${r.name}（${nodes.filter(n => new RegExp(r.re, 'i').test(n)).length}）`).join('、') || '节点数 ≥ 2 的地区不到 2 个，不拆，同普通「手动 + 自动」'}` : '');
+    (rs ? `　地区子组：${rs.map(r => `${r.name}（${nodes.filter(n => new RegExp(r.re, 'iu').test(n)).length}）`).join('、') || '节点数 ≥ 2 的地区不到 2 个，不拆，同普通「手动 + 自动」'}` : '');
 }
 
 // 折叠时也能看到当前有哪些分流组
