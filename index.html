@@ -841,7 +841,34 @@ intercomcdn.com
 DOMAIN,cdn.usefathom.com
 IP-CIDR,160.79.104.0/21,no-resolve
 IP-CIDR6,2607:6bc0::/32,no-resolve` },
+    // Meta 的 Muse 个人 agent。域名依据 muse.ai 网页的 CSP 声明 + 客户端域名清单（2027-01-01）。不放 DIRECT：出口 IP 不能落到国内
+    { name: '✨ Muse', kw: '美国 mitce`🇺🇸|美国|波特兰|洛杉矶|硅谷|西雅图|芝加哥|纽约|圣何塞|United ?States|America|Los ?Angeles|Seattle|San ?Jose|(^|[^A-Za-z])(US|USA)([^A-Za-z]|$)', type: 'select', direct: false, noUdp: false, rules: `muse.ai
+museai.com
+metaaivm.com
+metaaiusercontent.com
+ecto1.ai
+ecto1usercontent.com
+hatch.club
+meta-agents-apps.workers.dev
+# Muse 登录、资源和实时通道用的 Meta 公共域名：Facebook / Instagram 也会一起走这里
+meta.ai
+meta.com
+atmeta.com
+facebook.com
+facebook.net
+fbcdn.net
+fbsbx.com
+instagram.com
+cdninstagram.com
+cdn.whatsapp.net
+oculuscdn.com
+# Muse 客户端的隐私中继
+DOMAIN,meta.privacy-gateway.cloudflare.com
+DOMAIN,meta.hpke-keys.privacy-gateway.cloudflare.com
+DOMAIN,meta-ohttp-relay-prod.fastly-edge.com
+DOMAIN,meta-ohttp-config-prod.fastly-edge.com` },
   ],
+  muse: true,
 };
 const KEY = 'mihomoSplit', NODES = 'nodeNames';
 let st, nodes = null; // nodes：最近一次「加载节点」或「检查」拿到的节点名，记在本浏览器（按地区拆分靠它，生成时不再去拉机场）
@@ -849,9 +876,16 @@ try { st = JSON.parse(localStorage.getItem(KEY)); } catch {}
 try { nodes = JSON.parse(localStorage.getItem(NODES)); } catch {}
 st ||= structuredClone(DEFAULT);
 st.fake ??= DEFAULT.fake; // 早于 Fake-IP 过滤可编辑时存下的设置没有这一项
+// 早于 Muse 分流时存下的设置补一次；st.muse 记下补过了，之后用户删掉就不再加回来
+if (!st.muse) {
+  if (!st.groups.some(g => /muse/i.test(g.name))) st.groups.push(structuredClone(DEFAULT.groups.at(-1)));
+  st.muse = true;
+}
 const save = () => localStorage.setItem(KEY, JSON.stringify(st));
 const keepNodes = n => { nodes = n; localStorage.setItem(NODES, JSON.stringify(n)); };
-const kwOf = g => g.kw.trim().replace(/^\(\?i\)/, '');
+// 关键词可用 ` 分段：排在前面的段，匹配到的节点也排在前面（第一个就是手动组的默认节点）。只有方案 A 认顺序，其他地方把各段合成一个正则
+const kwSegs = g => g.kw.trim().replace(/^\(\?i\)/, '').split('`').filter(Boolean);
+const kwOf = g => kwSegs(g).join('|');
 
 // 地区：代码[,别名] 中文名 匹配词。写进配置的正则 re = 国旗 | 匹配词 | 地区代码（判定见 codeRe）
 const flagOf = c => String.fromCodePoint(...[...c].map(x => x.charCodeAt(0) + 0x1F1A5));
@@ -1226,7 +1260,6 @@ function splitParts() {
     if (/[,#:`]/.test(name)) throw new Error(`${where}：组名不能含 , # : \``);
     if (names.has(name)) throw new Error(`${where}：组名重复或与内置组同名`);
     names.add(name);
-    if (kw.includes('`')) throw new Error(`${where}：节点关键词不能含 \``);
     try { new RegExp(kw); } catch { throw new Error(`${where}：节点关键词不是合法正则`); }
     // 手动 + 自动：本组是手动选择，第一项（默认）是同一批节点的「<组名> 自动」测速子组，同 🚀 节点选择 + ♻️ 自动选择；DIRECT 只放手动组，测速不会选中直连
     // 按地区拆：换成各地区的「<国旗> <地区> 自动」，地区子组跨组共用，只输出一次
@@ -1249,7 +1282,7 @@ function splitParts() {
       `    type: ${t ? 'url-test' : 'select'}`,
       ...(g.noUdp ? ['    disable-udp: true'] : []),
       '    include-all: true',
-      ...(kw ? [`    filter: ${JSON.stringify('(?i)' + kw)}`] : []),
+      ...(kw ? [`    filter: ${JSON.stringify(kwSegs(g).map(s => '(?i)' + s).join('`'))}`] : []),
       ...(t ? [`    url: ${url}`, '    interval: 300', '    tolerance: 50'] : []),
       ...(members.length ? [`    proxies: [${members.map(m => m === 'DIRECT' ? m : JSON.stringify(m)).join(', ')}]`] : []),
     ].join('\n') + '\n';
